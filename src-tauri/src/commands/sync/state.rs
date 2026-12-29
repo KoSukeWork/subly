@@ -73,7 +73,7 @@ pub(crate) fn onedrive_credentials_ready(cfg: &SyncConfig) -> bool {
 
 fn oauth_provider_credentials_ready(provider: &SyncProviderType, cfg: &SyncConfig) -> bool {
     match provider {
-        SyncProviderType::Gdrive => true,
+        SyncProviderType::Gdrive => super::config::gdrive_oauth_configured(),
         SyncProviderType::Dropbox => dropbox_credentials_ready(cfg),
         SyncProviderType::Onedrive => onedrive_credentials_ready(cfg),
         _ => false,
@@ -84,6 +84,7 @@ pub(crate) fn oauth_credentials_missing_key(provider: &SyncProviderType) -> &'st
     match provider {
         SyncProviderType::Dropbox => "sync_dropbox_credentials_missing",
         SyncProviderType::Onedrive => "sync_onedrive_credentials_missing",
+        SyncProviderType::Gdrive => "sync_gdrive_not_configured",
         _ => "sync_oauth_required",
     }
 }

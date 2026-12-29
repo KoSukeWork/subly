@@ -164,12 +164,43 @@ pub(crate) fn provider_io_message_key(err: &crate::errors::AppError) -> Option<&
         .or_else(|| webdav::webdav_sync_message_key(err))
 }
 
-pub async fn webdav_test_connection(cfg: &SyncConfig) -> Result<(), crate::errors::AppError> {
+pub async fn webdav_test_connection(cfg: &SyncConfig) -> Result<super::SyncOkDto, crate::errors::AppError> {
     webdav::test_connection(cfg).await
 }
 
 #[cfg(test)]
 mod tests {
+    /// The settings form sends `{ field.key: value }` and reads `config[field.key]` back.
+    /// Every key the UI gets must survive both ways, or Save silently drops it (issue #2).
+    #[test]
+    fn every_form_field_key_round_trips_through_backend_types() {
+        use crate::commands::sync::{SyncConfig, SyncCredentialsDto};
+        let config_keys = serde_json::to_value(SyncConfig::default()).unwrap();
+        for provider in [
+            super::icloud::descriptor(),
+            super::gdrive::descriptor(),
+            super::dropbox::descriptor(),
+            super::onedrive::descriptor(),
+            super::webdav::descriptor(),
+        ] {
+            for field in provider.fields {
+                let marker = format!("value-of-{}", field.key);
+                let creds: SyncCredentialsDto =
+                    serde_json::from_value(serde_json::json!({ field.key.clone(): marker })).unwrap();
+                let back = serde_json::to_string(&creds).unwrap();
+                assert!(back.contains(&marker), "{:?}: form key {} dropped on save", provider.r#type, field.key);
+                if !field.secret {
+                    assert!(
+                        config_keys.get(&field.key).is_some(),
+                        "{:?}: config has no {} for the form to read back",
+                        provider.r#type,
+                        field.key
+                    );
+                }
+            }
+        }
+    }
+
     /// Throttling / server / permission errors must surface as errors, never as "no remote file".
     #[test]
     fn auth_errors_map_to_their_own_provider() {

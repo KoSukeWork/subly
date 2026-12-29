@@ -29,6 +29,9 @@ jobs:
             os: 'windows'
 
     runs-on: ${{ matrix.platform }}
+    env:
+      # Google Drive sign-in (desktop OAuth client); read at build time by src-tauri/src/commands/sync/config.rs.
+      SUBLY_GDRIVE_CLIENT_SECRET: ${{ secrets.SUBLY_GDRIVE_CLIENT_SECRET }}
 
     steps:
       - uses: actions/checkout@v4

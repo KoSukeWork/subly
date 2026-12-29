@@ -42,6 +42,35 @@ pub fn gdrive_oauth_client_id() -> &'static str {
     }
 }
 
+/// Google rejects custom schemes such as `subly://` ("doesn't comply with Google's OAuth 2.0 policy").
+/// The iOS client accepts its bundle id scheme; the desktop client (also used on Android) accepts only
+/// a loopback address, served by `oauth_loopback`.
+pub(super) const GDRIVE_IOS_REDIRECT_URI: &str = "com.s00d.subly:/oauthredirect";
+pub(crate) const GDRIVE_LOOPBACK_PORT: u16 = 53682;
+
+pub(super) fn gdrive_oauth_redirect_uri() -> String {
+    if cfg!(target_os = "ios") {
+        GDRIVE_IOS_REDIRECT_URI.to_string()
+    } else {
+        format!("http://127.0.0.1:{GDRIVE_LOOPBACK_PORT}/")
+    }
+}
+
+/// Google's desktop ("installed app") client needs its client secret at the token endpoint even with
+/// PKCE; Google does not treat it as confidential. Supplied at build time, never committed.
+/// The iOS client has no secret.
+pub(super) fn gdrive_oauth_client_secret() -> Option<&'static str> {
+    if cfg!(target_os = "ios") {
+        return None;
+    }
+    option_env!("SUBLY_GDRIVE_CLIENT_SECRET").filter(|s| !s.is_empty())
+}
+
+/// Whether this build can sign in to Google Drive at all.
+pub(crate) fn gdrive_oauth_configured() -> bool {
+    cfg!(target_os = "ios") || gdrive_oauth_client_secret().is_some()
+}
+
 fn parse_json_or_err<T: serde::de::DeserializeOwned>(key: &str, raw: &str) -> Result<T, crate::errors::AppError> {
     serde_json::from_str::<T>(raw).map_err(|e| {
         crate::errors::AppError::from(format!("invalid {} payload: {}", key, e))
@@ -119,5 +148,37 @@ pub fn token_key(provider: &SyncProviderType) -> Option<&'static str> {
         SyncProviderType::Dropbox => Some(DROPBOX_TOKEN_KEY),
         SyncProviderType::Onedrive => Some(ONEDRIVE_TOKEN_KEY),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gdrive_oauth_redirect_uri, GDRIVE_IOS_REDIRECT_URI};
+
+    #[test]
+    fn google_oauth_redirect_is_loopback_outside_ios() {
+        #[cfg(not(target_os = "ios"))]
+        assert_eq!(gdrive_oauth_redirect_uri(), "http://127.0.0.1:53682/");
+    }
+
+    /// The iOS callback scheme must be registered as a deep link, or iOS never hands it back to the app.
+    #[test]
+    fn google_ios_redirect_scheme_is_a_registered_deep_link() {
+        let callback = url::Url::parse(GDRIVE_IOS_REDIRECT_URI).unwrap();
+        let ios_config: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tauri.ios.conf.json")).unwrap();
+        let is_registered = ios_config["plugins"]["deep-link"]["mobile"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|link| link["scheme"].as_array())
+            .flatten()
+            .any(|scheme| scheme.as_str() == Some(callback.scheme()));
+        let plist = include_str!("../../../gen/apple/subly_iOS/Info.plist");
+        assert!(is_registered);
+        assert!(plist.contains(&format!("<string>{}</string>", callback.scheme())));
+        assert_eq!(callback.path(), "/oauthredirect");
+        #[cfg(target_os = "ios")]
+        assert_eq!(gdrive_oauth_redirect_uri(), GDRIVE_IOS_REDIRECT_URI);
     }
 }

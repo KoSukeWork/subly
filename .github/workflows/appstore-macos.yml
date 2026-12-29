@@ -14,6 +14,8 @@ jobs:
     name: Build macOS MAS PKG
     runs-on: macos-latest
     env:
+      # Google Drive sign-in (desktop OAuth client); read at build time by src-tauri/src/commands/sync/config.rs.
+      SUBLY_GDRIVE_CLIENT_SECRET: ${{ secrets.SUBLY_GDRIVE_CLIENT_SECRET }}
       SUBLY_API_KEY_BASE64: ${{ secrets.SUBLY_API_KEY_BASE64 }}
       SUBLY_MAS_APP_CERT_P12_BASE64: ${{ secrets.SUBLY_MAS_APP_CERT_P12_BASE64 }}
       SUBLY_MAS_APP_CERT_PASSWORD: ${{ secrets.SUBLY_MAS_APP_CERT_PASSWORD }}

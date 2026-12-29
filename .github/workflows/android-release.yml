@@ -10,6 +10,9 @@ jobs:
   android:
     name: Build Android APK
     runs-on: ubuntu-22.04
+    env:
+      # Google Drive sign-in (desktop OAuth client); read at build time by src-tauri/src/commands/sync/config.rs.
+      SUBLY_GDRIVE_CLIENT_SECRET: ${{ secrets.SUBLY_GDRIVE_CLIENT_SECRET }}
     permissions:
       contents: write
 

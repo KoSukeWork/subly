@@ -11,6 +11,9 @@
 
   <key>com.apple.security.network.client</key>
   <true/>
+  <!-- Google Drive sign-in: loopback redirect receiver on 127.0.0.1 (oauth_loopback.rs). -->
+  <key>com.apple.security.network.server</key>
+  <true/>
   <key>com.apple.security.files.user-selected.read-write</key>
   <true/>
 

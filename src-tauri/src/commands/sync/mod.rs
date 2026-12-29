@@ -1,5 +1,7 @@
 mod config;
 pub(crate) mod oauth;
+#[cfg(not(target_os = "ios"))]
+mod oauth_loopback;
 mod icloud_resolve;
 mod orchestrator;
 pub(crate) mod providers;
@@ -76,6 +78,7 @@ impl SyncOkDto {
 #[serde(rename_all = "camelCase")]
 pub struct SyncEnableDto {
     pub ok: bool,
+    #[serde(rename = "awaitingOAuth", alias = "awaitingOauth")]
     pub awaiting_oauth: Option<bool>,
     pub auth_url: Option<String>,
     /// i18n key when `ok` is false (e.g. `sync_icloud_unavailable`).
@@ -93,12 +96,18 @@ pub struct SyncHasUpdateDto {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncCredentialsDto {
+    #[serde(alias = "onedriveClientId")]
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    #[serde(alias = "dropboxAppKey")]
     pub app_key: Option<String>,
+    #[serde(alias = "dropboxAppSecret")]
     pub app_secret: Option<String>,
+    #[serde(alias = "webdavUrl")]
     pub server_url: Option<String>,
+    #[serde(alias = "webdavUsername")]
     pub username: Option<String>,
+    #[serde(alias = "webdavPassword")]
     pub password: Option<String>,
 }
 
@@ -452,18 +461,7 @@ pub async fn sync_dismiss_pending_update(
 #[tauri::command]
 pub async fn sync_webdav_test_connection(_app: tauri::AppHandle) -> Result<SyncOkDto, crate::errors::AppError> {
     let cfg = load_sync_config()?;
-    match webdav_test_connection(&cfg).await {
-        Ok(()) => Ok(SyncOkDto::success()),
-        Err(e) => {
-            if let Some(key) = providers::provider_io_message_key(&e) {
-                Ok(SyncOkDto::fail(key))
-            } else if e.to_string().contains("credentials missing") {
-                Ok(SyncOkDto::fail("sync_webdav_credentials_missing"))
-            } else {
-                Err(e)
-            }
-        }
-    }
+    webdav_test_connection(&cfg).await
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -480,7 +478,10 @@ pub fn sync_icloud_debug_state() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{sync_merge_app_data, sync_merge_with_tombstones, sync_push_revision_mismatch};
+    use super::{
+        sync_merge_app_data, sync_merge_with_tombstones, sync_push_revision_mismatch,
+        SyncCredentialsDto, SyncEnableDto,
+    };
     use crate::commands::sync::state::{
         dropbox_credentials_ready, oauth_connect_ready, onedrive_credentials_ready, sync_status_snapshot,
         webdav_credentials_ready,
@@ -498,6 +499,37 @@ mod tests {
         assert!(!status.enabled);
         assert!(status.oauth_pending);
         assert_eq!(status.oauth_pending_provider, Some(SyncProviderType::Gdrive));
+    }
+
+    #[test]
+    fn oauth_enable_serializes_the_browser_launch_fields() {
+        let auth_url = "https://accounts.google.com/o/oauth2/v2/auth";
+        let response = SyncEnableDto {
+            ok: true,
+            awaiting_oauth: Some(true),
+            auth_url: Some(auth_url.to_owned()),
+            message_key: None,
+        };
+        let json = serde_json::to_value(response).unwrap();
+        assert_eq!(json["awaitingOAuth"], true);
+        assert_eq!(json["authUrl"], auth_url);
+    }
+
+    #[test]
+    fn oauth_settings_accept_dropbox_and_onedrive_form_fields() {
+        let dropbox: SyncCredentialsDto = serde_json::from_value(serde_json::json!({
+            "dropboxAppKey": "dropbox-key",
+            "dropboxAppSecret": "dropbox-secret"
+        }))
+        .unwrap();
+        assert_eq!(dropbox.app_key.as_deref(), Some("dropbox-key"));
+        assert_eq!(dropbox.app_secret.as_deref(), Some("dropbox-secret"));
+
+        let onedrive: SyncCredentialsDto = serde_json::from_value(serde_json::json!({
+            "onedriveClientId": "onedrive-id"
+        }))
+        .unwrap();
+        assert_eq!(onedrive.client_id.as_deref(), Some("onedrive-id"));
     }
 
     #[test]
@@ -531,7 +563,10 @@ mod tests {
         assert!(!dropbox_credentials_ready(&cfg));
         cfg.onedrive_client_id = "client-id-12345678".to_string();
         assert!(onedrive_credentials_ready(&cfg));
-        assert!(oauth_connect_ready(&SyncProviderType::Gdrive, &cfg));
+        assert_eq!(
+            oauth_connect_ready(&SyncProviderType::Gdrive, &cfg),
+            crate::commands::sync::config::gdrive_oauth_configured()
+        );
     }
 
     #[test]

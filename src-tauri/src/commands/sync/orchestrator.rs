@@ -6,7 +6,7 @@ use super::{
     SyncEnableDto, SyncHasUpdateDto, SyncOkDto, SyncUiSchemaDto,
     sync_build_push_meta, sync_merge_with_tombstones, sync_payload_fits_limit, sync_push_revision_mismatch, sync_runtime,
     sync_should_pull, sync_oauth_message_key, oauth_credentials_missing_key, oauth_connect_ready,
-    refresh_runtime_status, webdav_credentials_ready, token_key, SyncCredentialsDto, SyncPayload, SyncProviderType,
+    refresh_runtime_status, token_key, webdav_test_connection, SyncCredentialsDto, SyncPayload, SyncProviderType,
     KR_SYNC_DROPBOX_APP_SECRET, KR_SYNC_WEBDAV_PASSWORD, MAX_SYNC_PAYLOAD_BYTES,
 };
 use std::sync::OnceLock;
@@ -156,11 +156,15 @@ impl SyncDispatchCommand {
         )
     }
 
-    /// Remote I/O and snapshot merge/push must not overlap (scheduler or UI).
+    /// Keep config changes and sync I/O serialized with snapshot updates.
     fn needs_sync_lock(&self) -> bool {
         matches!(
             self,
-            SyncDispatchCommand::CheckRemote
+            SyncDispatchCommand::SetCredentials { .. }
+                | SyncDispatchCommand::Enable { .. }
+                | SyncDispatchCommand::Disable
+                | SyncDispatchCommand::OauthFinish { .. }
+                | SyncDispatchCommand::CheckRemote
                 | SyncDispatchCommand::PullRemote
                 | SyncDispatchCommand::PushLocal { .. }
                 | SyncDispatchCommand::SyncNow
@@ -231,6 +235,11 @@ pub async fn sync_dispatch_internal(
     if command.needs_pro() && !is_pro {
         return Err(crate::errors::AppError::ProRequired(crate::license::Feature::CloudSync));
     }
+    let _sync_guard = if command.needs_sync_lock() {
+        Some(sync_lock().lock().await)
+    } else {
+        None
+    };
     let mut cfg = load_sync_config()?;
     if !is_pro {
         // Pro ended: keep the settings, but never touch the remote (the exit flush becomes a no-op).
@@ -242,12 +251,6 @@ pub async fn sync_dispatch_internal(
     let current_status = {
         let mut rt = sync_runtime().lock().map_err(|_| crate::errors::AppError::SyncRuntimeLockPoisoned)?;
         refresh_runtime_status(&cfg, &mut rt)
-    };
-
-    let _sync_guard = if command.needs_sync_lock() {
-        Some(sync_lock().lock().await)
-    } else {
-        None
     };
 
     let data = match command {
@@ -271,8 +274,8 @@ pub async fn sync_dispatch_internal(
                     cfg.onedrive_client_id = credentials.client_id.unwrap_or_default();
                 }
                 SyncProviderType::Webdav => {
-                    cfg.webdav_url = credentials.server_url.unwrap_or_default();
-                    cfg.webdav_username = credentials.username.unwrap_or_default();
+                    cfg.webdav_url = credentials.server_url.as_deref().unwrap_or_default().trim().to_owned();
+                    cfg.webdav_username = credentials.username.as_deref().unwrap_or_default().trim().to_owned();
                     if let Some(s) = credentials.password {
                         set_webdav_password(&s)?;
                     }
@@ -283,6 +286,21 @@ pub async fn sync_dispatch_internal(
             SyncDispatchData::Ok(SyncOkDto::success())
         }
         SyncDispatchCommand::Enable { provider } => {
+            if provider == SyncProviderType::Webdav {
+                let result = webdav_test_connection(&cfg).await?;
+                if !result.ok {
+                    return Ok(SyncDispatchResponse {
+                        ok: true,
+                        event,
+                        data: SyncDispatchData::Enable(SyncEnableDto {
+                            ok: false,
+                            awaiting_oauth: None,
+                            auth_url: None,
+                            message_key: result.message_key,
+                        }),
+                    });
+                }
+            }
             cfg.provider = Some(provider.clone());
             cfg.enabled = false;
             {
@@ -303,6 +321,10 @@ pub async fn sync_dispatch_internal(
                             message_key: Some(oauth_credentials_missing_key(&provider).to_string()),
                         })
                     } else if let Some(url) = provider_auth_url(&provider, &cfg) {
+                        #[cfg(not(target_os = "ios"))]
+                        if provider == SyncProviderType::Gdrive {
+                            super::oauth_loopback::start(app.clone())?;
+                        }
                         save_sync_config(&cfg)?;
                         {
                             let mut rt = sync_runtime().lock().map_err(|_| crate::errors::AppError::SyncRuntimeLockPoisoned)?;
@@ -326,32 +348,7 @@ pub async fn sync_dispatch_internal(
                         })
                     }
                 }
-                SyncProviderType::Webdav => {
-                    if !webdav_credentials_ready(&cfg) {
-                        cfg.provider = None;
-                        save_sync_config(&cfg)?;
-                        SyncDispatchData::Enable(SyncEnableDto {
-                            ok: false,
-                            awaiting_oauth: None,
-                            auth_url: None,
-                            message_key: Some("sync_webdav_credentials_missing".to_string()),
-                        })
-                    } else {
-                        cfg.enabled = true;
-                        save_sync_config(&cfg)?;
-                        {
-                            let mut rt = sync_runtime().lock().map_err(|_| crate::errors::AppError::SyncRuntimeLockPoisoned)?;
-                            refresh_runtime_status(&cfg, &mut rt);
-                        }
-                        SyncDispatchData::Enable(SyncEnableDto {
-                            ok: true,
-                            awaiting_oauth: Some(false),
-                            auth_url: None,
-                            message_key: None,
-                        })
-                    }
-                }
-                SyncProviderType::Icloud => {
+                SyncProviderType::Webdav | SyncProviderType::Icloud => {
                     cfg.enabled = true;
                     save_sync_config(&cfg)?;
                     {
