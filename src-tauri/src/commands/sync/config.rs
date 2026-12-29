@@ -43,12 +43,13 @@ pub fn gdrive_oauth_client_id() -> &'static str {
 }
 
 pub(super) fn gdrive_oauth_redirect_uri() -> &'static str {
-    #[cfg(target_os = "ios")]
-    {
+    gdrive_oauth_redirect_uri_for_platform(cfg!(target_os = "ios"))
+}
+
+fn gdrive_oauth_redirect_uri_for_platform(is_ios: bool) -> &'static str {
+    if is_ios {
         "com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq:/oauthredirect"
-    }
-    #[cfg(not(target_os = "ios"))]
-    {
+    } else {
         OAUTH_REDIRECT_URI
     }
 }
@@ -130,5 +131,44 @@ pub fn token_key(provider: &SyncProviderType) -> Option<&'static str> {
         SyncProviderType::Dropbox => Some(DROPBOX_TOKEN_KEY),
         SyncProviderType::Onedrive => Some(ONEDRIVE_TOKEN_KEY),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        gdrive_oauth_redirect_uri, gdrive_oauth_redirect_uri_for_platform, OAUTH_REDIRECT_URI,
+    };
+
+    #[test]
+    fn google_oauth_redirect_uses_default_callback_outside_ios() {
+        assert_eq!(
+            gdrive_oauth_redirect_uri_for_platform(false),
+            OAUTH_REDIRECT_URI
+        );
+        #[cfg(not(target_os = "ios"))]
+        assert_eq!(gdrive_oauth_redirect_uri(), OAUTH_REDIRECT_URI);
+    }
+
+    #[test]
+    fn google_oauth_redirect_uses_registered_google_callback_on_ios() {
+        let redirect = gdrive_oauth_redirect_uri_for_platform(true);
+        let callback = url::Url::parse(redirect).unwrap();
+        let ios_config: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tauri.ios.conf.json")).unwrap();
+        let is_registered = ios_config["plugins"]["deep-link"]["mobile"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|link| link["scheme"].as_array())
+            .flatten()
+            .any(|scheme| scheme.as_str() == Some(callback.scheme()));
+
+        assert!(callback.scheme().starts_with("com.googleusercontent.apps."));
+        assert!(callback.host_str().is_none());
+        assert_eq!(callback.path(), "/oauthredirect");
+        assert!(is_registered);
+        #[cfg(target_os = "ios")]
+        assert_eq!(gdrive_oauth_redirect_uri(), redirect);
     }
 }
