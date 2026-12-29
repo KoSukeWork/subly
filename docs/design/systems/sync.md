@@ -68,7 +68,7 @@ Orchestrator maps provider I/O `Err` from `provider_download` / missing OAuth to
 | connected | true | tokens / iCloud I/O OK | Pull / Push panel |
 | setup_required | false | — | credentials form + Save |
 
-OAuth providers (GDrive, Dropbox, OneDrive): `enabled = true` only after `sync_oauth_finish`. iCloud: `enabled` immediately on Connect. WebDAV: `enabled` when URL + username are saved.
+OAuth providers (GDrive, Dropbox, OneDrive) enable sync after `sync_oauth_finish`. iCloud enables sync on Connect. WebDAV enables sync on Connect after the saved folder URL responds to an authenticated `PROPFIND` request.
 
 ## OAuth flow
 
@@ -91,7 +91,11 @@ OAuth providers (GDrive, Dropbox, OneDrive): `enabled = true` only after `sync_o
 | `sync_webdav_credentials_missing` | Connect / test without URL+user |
 | `sync_gdrive_unauthorized` | GDrive HTTP 401 |
 | `sync_webdav_auth_failed` | WebDAV 401/403 |
-| `sync_webdav_unreachable` | WebDAV network/TLS errors |
+| `sync_webdav_unreachable` | WebDAV network/TLS errors and unexpected HTTP statuses |
+| `sync_webdav_invalid_url` | Invalid WebDAV folder URL |
+| `sync_webdav_folder_not_found` | WebDAV 404/410 during the connection probe |
+| `sync_webdav_redirect` | WebDAV folder URL redirected the connection probe |
+| `sync_webdav_not_supported` | Server did not return a WebDAV response to the connection probe |
 
 ## Lifecycle
 
@@ -101,7 +105,7 @@ OAuth providers (GDrive, Dropbox, OneDrive): `enabled = true` only after `sync_o
 4. **Check** — download metadata path / compare revision
 5. **Pull** — download → merge → persist → emit `app:data-changed`
 
-WebDAV: optional `sync_webdav_test_connection` (HEAD/PROPFIND) before Connect.
+After saving WebDAV credentials, users can run Test connection (`sync_webdav_test_connection`). It uses the same read-only folder probe as Connect and expects HTTP 207 Multi-Status. Upload requires write access to the folder.
 
 Logs: filter `[subly][icloud]` in Console.app.
 

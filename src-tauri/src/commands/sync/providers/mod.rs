@@ -164,7 +164,7 @@ pub(crate) fn provider_io_message_key(err: &crate::errors::AppError) -> Option<&
         .or_else(|| webdav::webdav_sync_message_key(err))
 }
 
-pub async fn webdav_test_connection(cfg: &SyncConfig) -> Result<(), crate::errors::AppError> {
+pub async fn webdav_test_connection(cfg: &SyncConfig) -> Result<super::SyncOkDto, crate::errors::AppError> {
     webdav::test_connection(cfg).await
 }
 

@@ -1,5 +1,9 @@
-use tauri_plugin_http::reqwest::Method;
-use super::super::{decode_sync_payload, encode_sync_payload, webdav_password, SyncConfig, SyncPayload, SYNC_FILENAME};
+use tauri_plugin_http::reqwest::{Method, StatusCode, Url};
+
+use super::super::{
+    decode_sync_payload, encode_sync_payload, webdav_credentials_ready, webdav_password, SyncConfig,
+    SyncOkDto, SyncPayload, SYNC_FILENAME,
+};
 
 fn tmp_filename() -> String {
     format!("{}.tmp", SYNC_FILENAME)
@@ -51,7 +55,7 @@ pub fn descriptor() -> super::ProviderInfo {
 }
 
 fn item_url(base: &str, name: &str) -> String {
-    format!("{}/{}", base.trim_end_matches('/'), name)
+    format!("{}/{}", base.trim().trim_end_matches('/'), name)
 }
 
 pub(crate) fn webdav_sync_message_key(err: &crate::errors::AppError) -> Option<&'static str> {
@@ -68,48 +72,51 @@ pub(crate) fn webdav_sync_message_key(err: &crate::errors::AppError) -> Option<&
     None
 }
 
-/// HEAD/PROPFIND against the configured base URL to verify reachability and credentials.
-pub async fn test_connection(cfg: &SyncConfig) -> Result<(), crate::errors::AppError> {
-    if cfg.webdav_url.trim().is_empty() || cfg.webdav_username.trim().is_empty() {
-        return Err(crate::errors::AppError::from("webdav credentials missing"));
+pub async fn test_connection(cfg: &SyncConfig) -> Result<SyncOkDto, crate::errors::AppError> {
+    if !webdav_credentials_ready(cfg) {
+        return Ok(SyncOkDto::fail("sync_webdav_credentials_missing"));
     }
-    let pwd = webdav_password()?;
-    let base = cfg.webdav_url.trim_end_matches('/').to_string();
-    let client = super::http_client_no_redirect();
-    let auth = (cfg.webdav_username.clone(), Some(pwd));
+    let url = match Url::parse(cfg.webdav_url.trim()) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => url,
+        _ => return Ok(SyncOkDto::fail("sync_webdav_invalid_url")),
+    };
+    probe_folder(url, cfg.webdav_username.trim(), webdav_password()?).await
+}
 
-    let head = client
-        .head(&base)
-        .basic_auth(auth.0.clone(), auth.1.clone())
-        .send()
-        .await
-        .map_err(|e| crate::errors::AppError::from(format!("webdav tls/connect: {}", e)))?;
-
-    let status = head.status();
-    if status.is_success() || status.as_u16() == 405 || status.as_u16() == 501 {
-        return Ok(());
-    }
-    if status.as_u16() == 401 || status.as_u16() == 403 {
-        return Err(crate::errors::AppError::from(format!("webdav auth failed: {}", status)));
-    }
-
+async fn probe_folder(
+    url: Url,
+    username: &str,
+    password: String,
+) -> Result<SyncOkDto, crate::errors::AppError> {
     let propfind = Method::from_bytes(b"PROPFIND")
         .map_err(|_| crate::errors::AppError::from("PROPFIND method"))?;
-    let pf = client
-        .request(propfind, &base)
-        .basic_auth(auth.0, auth.1)
+    let response = super::http_client_no_redirect()
+        .request(propfind, url)
+        .basic_auth(username, Some(password))
         .header("Depth", "0")
+        .header("Content-Type", "application/xml; charset=utf-8")
+        .body(r#"<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>"#)
+        .timeout(std::time::Duration::from_secs(15))
         .send()
-        .await
-        .map_err(|e| crate::errors::AppError::from(format!("webdav propfind: {}", e)))?;
-    let pf_status = pf.status();
-    if pf_status.is_success() || pf_status.as_u16() == 207 {
-        return Ok(());
-    }
-    if pf_status.as_u16() == 401 || pf_status.as_u16() == 403 {
-        return Err(crate::errors::AppError::from(format!("webdav auth failed: {}", pf_status)));
-    }
-    Err(status_error("test", &pf))
+        .await;
+    Ok(match response {
+        Ok(response) => connection_result(response.status()),
+        Err(_) => SyncOkDto::fail("sync_webdav_unreachable"),
+    })
+}
+
+fn connection_result(status: StatusCode) -> SyncOkDto {
+    let message_key = match status {
+        StatusCode::MULTI_STATUS => return SyncOkDto::success(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "sync_webdav_auth_failed",
+        StatusCode::NOT_FOUND | StatusCode::GONE => "sync_webdav_folder_not_found",
+        StatusCode::OK | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => {
+            "sync_webdav_not_supported"
+        }
+        status if status.is_redirection() => "sync_webdav_redirect",
+        _ => "sync_webdav_unreachable",
+    };
+    SyncOkDto::fail(message_key)
 }
 
 pub async fn download(cfg: &SyncConfig) -> Result<Option<SyncPayload>, crate::errors::AppError> {
@@ -120,7 +127,7 @@ pub async fn download(cfg: &SyncConfig) -> Result<Option<SyncPayload>, crate::er
     let url = item_url(&cfg.webdav_url, SYNC_FILENAME);
     let resp = super::http_client_no_redirect()
         .get(url)
-        .basic_auth(cfg.webdav_username.clone(), Some(pwd))
+        .basic_auth(cfg.webdav_username.trim(), Some(pwd))
         .send()
         .await
         .map_err(|e| crate::errors::AppError::Message(e.to_string()))?;
@@ -142,18 +149,17 @@ pub async fn upload(cfg: &SyncConfig, payload: &SyncPayload) -> Result<(), crate
         return Err(crate::errors::AppError::from("webdav credentials missing"));
     }
     let pwd = webdav_password()?;
-    let base = cfg.webdav_url.trim_end_matches('/').to_string();
     let tmp_name = tmp_filename();
-    let tmp_url = item_url(&base, &tmp_name);
-    let final_url = item_url(&base, SYNC_FILENAME);
+    let tmp_url = item_url(&cfg.webdav_url, &tmp_name);
+    let final_url = item_url(&cfg.webdav_url, SYNC_FILENAME);
     let raw = encode_sync_payload(payload)?;
     let raw_clone = raw.clone();
     let client = super::http_client_no_redirect();
-    let auth = (cfg.webdav_username.clone(), Some(pwd));
+    let username = cfg.webdav_username.trim();
 
     let put = client
         .put(&tmp_url)
-        .basic_auth(auth.0.clone(), auth.1.clone())
+        .basic_auth(username, Some(&pwd))
         .header("Content-Type", "application/octet-stream")
         .body(raw_clone)
         .send()
@@ -167,7 +173,7 @@ pub async fn upload(cfg: &SyncConfig, payload: &SyncPayload) -> Result<(), crate
         Method::from_bytes(b"MOVE").map_err(|_| crate::errors::AppError::from("MOVE method"))?;
     let mov = client
         .request(move_method, &tmp_url)
-        .basic_auth(auth.0.clone(), auth.1.clone())
+        .basic_auth(username, Some(&pwd))
         .header("Destination", &final_url)
         .header("Overwrite", "T")
         .send()
@@ -185,19 +191,19 @@ pub async fn upload(cfg: &SyncConfig, payload: &SyncPayload) -> Result<(), crate
     // next device pushes over it without merging. Any other MOVE failure leaves the final untouched.
     if !move_unsupported(mov_status.as_u16()) {
         let err = status_error("move .tmp→final", &mov);
-        let _ = client.delete(&tmp_url).basic_auth(auth.0, auth.1).send().await;
+        let _ = client.delete(&tmp_url).basic_auth(username, Some(&pwd)).send().await;
         return Err(err);
     }
     let re_put = client
         .put(&final_url)
-        .basic_auth(auth.0.clone(), auth.1.clone())
+        .basic_auth(username, Some(&pwd))
         .header("Content-Type", "application/octet-stream")
         .body(raw)
         .send()
         .await
         .map_err(|e| crate::errors::AppError::Message(e.to_string()))?;
     let re_put_err = (!re_put.status().is_success()).then(|| status_error("fallback put final", &re_put));
-    let _ = client.delete(&tmp_url).basic_auth(auth.0, auth.1).send().await;
+    let _ = client.delete(&tmp_url).basic_auth(username, Some(&pwd)).send().await;
     match re_put_err {
         Some(err) => Err(err),
         None => Ok(()),
@@ -228,6 +234,104 @@ fn status_error(context: &str, resp: &tauri_plugin_http::reqwest::Response) -> c
 
 #[cfg(test)]
 mod tests {
+    use super::{connection_result, descriptor, probe_folder, test_connection, StatusCode, Url};
+    use crate::commands::sync::{SyncConfig, SyncCredentialsDto};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    #[test]
+    fn webdav_settings_accept_provider_form_field_names() {
+        let url = "https://example.com/dav/Subly/";
+        let form = descriptor()
+            .fields
+            .into_iter()
+            .zip([url, "account", "app-password"])
+            .map(|(field, value)| (field.key, value.into()))
+            .collect();
+        let credentials: SyncCredentialsDto =
+            serde_json::from_value(serde_json::Value::Object(form)).unwrap();
+        assert_eq!(credentials.server_url.as_deref(), Some(url));
+        assert_eq!(credentials.username.as_deref(), Some("account"));
+        assert_eq!(credentials.password.as_deref(), Some("app-password"));
+    }
+
+    #[test]
+    fn test_connection_requires_url_and_username() {
+        for (url, username) in [("", "user"), ("https://example.com/dav/Subly/", "  ")] {
+            let cfg = SyncConfig {
+                webdav_url: url.to_owned(),
+                webdav_username: username.to_owned(),
+                ..Default::default()
+            };
+            let result = tauri::async_runtime::block_on(test_connection(&cfg)).unwrap();
+            assert!(!result.ok);
+            assert_eq!(result.message_key.as_deref(), Some("sync_webdav_credentials_missing"));
+        }
+    }
+
+    #[test]
+    fn test_connection_rejects_invalid_and_non_http_urls() {
+        for url in ["example.com/dav/Subly/", "ftp://example.com/dav/Subly/"] {
+            let cfg = SyncConfig {
+                webdav_url: url.to_owned(),
+                webdav_username: "user".to_owned(),
+                ..Default::default()
+            };
+            let result = tauri::async_runtime::block_on(test_connection(&cfg)).unwrap();
+            assert!(!result.ok);
+            assert_eq!(result.message_key.as_deref(), Some("sync_webdav_invalid_url"));
+        }
+    }
+
+    #[test]
+    fn probe_uses_authenticated_propfind_at_the_configured_folder_url() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let url = Url::parse(&format!("http://{address}/dav/Subly/")).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let lines: Vec<_> = BufReader::new(&stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            assert!(lines[0].starts_with("PROPFIND /dav/Subly/ "));
+            assert!(lines.iter().any(|line| line.eq_ignore_ascii_case("depth: 0")));
+            assert!(lines.iter().any(|line| {
+                line.split_once(':').is_some_and(|(name, value)| {
+                    name.eq_ignore_ascii_case("authorization") && value.trim() == "Basic dXNlcjpwYXNz"
+                })
+            }));
+            stream
+                .write_all(b"HTTP/1.1 207 Multi-Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let result = tauri::async_runtime::block_on(probe_folder(url, "user", "pass".to_owned()));
+        assert!(result.unwrap().ok);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn probe_maps_http_failures_to_message_keys() {
+        for (status, key) in [
+            (StatusCode::UNAUTHORIZED, "sync_webdav_auth_failed"),
+            (StatusCode::FORBIDDEN, "sync_webdav_auth_failed"),
+            (StatusCode::NOT_FOUND, "sync_webdav_folder_not_found"),
+            (StatusCode::MOVED_PERMANENTLY, "sync_webdav_redirect"),
+            (StatusCode::OK, "sync_webdav_not_supported"),
+            (StatusCode::METHOD_NOT_ALLOWED, "sync_webdav_not_supported"),
+            (StatusCode::NOT_IMPLEMENTED, "sync_webdav_not_supported"),
+            (StatusCode::INTERNAL_SERVER_ERROR, "sync_webdav_unreachable"),
+            (StatusCode::SERVICE_UNAVAILABLE, "sync_webdav_unreachable"),
+        ] {
+            let result = connection_result(status);
+            assert!(!result.ok);
+            assert_eq!(result.message_key.as_deref(), Some(key));
+        }
+    }
+
     /// Auth, lock, quota and server errors must not trigger the direct-PUT fallback.
     #[test]
     fn move_fallback_only_when_method_unsupported() {
