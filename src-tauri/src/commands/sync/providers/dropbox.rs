@@ -1,7 +1,9 @@
 use super::super::{decode_sync_payload, encode_sync_payload, SyncConfig, SyncPayload, SYNC_FILENAME};
 
+/// App-folder apps see their folder (`Apps/<app name>`) as `/`; the old `/Apps/Subly/…` nested a
+/// second `Apps/Subly` inside it.
 fn dropbox_final_path() -> String {
-    format!("/Apps/Subly/{}", SYNC_FILENAME)
+    format!("/{}", SYNC_FILENAME)
 }
 
 pub fn descriptor() -> super::ProviderInfo {
