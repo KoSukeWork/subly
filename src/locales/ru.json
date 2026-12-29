@@ -606,7 +606,7 @@
   "sync_provider_webdav": "WebDAV",
   "sync_setup_icloud": "Контейнер iCloud iCloud.com.s00d.subly → Documents/Subly-v1/subly-sync-v2.sublysync (в «Файлах» — папка Subly при включённом iCloud Drive). Войдите в Apple ID, включите iCloud Drive. «Подключить» (ключи API не нужны). Первый раз: «Отправить в облако», затем на других устройствах — «Загрузить и применить».",
   "sync_setup_gdrive": "Нажмите «Подключить» и войдите в Google. Встроенный OAuth (PKCE) и доступ только к скрытой папке приложения на Диске. Создавать проект в Google Cloud и вставлять Client ID/Secret не нужно.",
-  "sync_setup_dropbox": "Dropbox App Console → Create app: Scoped access, папка приложения (например имя Subly). В OAuth2 → Redirect URIs добавьте subly://oauth/callback. Скопируйте App key и App secret, «Сохранить», затем «Подключить» и разрешите доступ Dropbox.",
+  "sync_setup_dropbox": "Dropbox App Console → Create app: Scoped access, папка приложения (например имя Subly). В OAuth2 → Redirect URIs добавьте subly://oauth/callback. Скопируйте App key (секрет не нужен), «Сохранить», затем «Подключить» и разрешите доступ Dropbox.",
   "sync_setup_onedrive": "Microsoft Entra (Azure) → Регистрация приложений → Создать. Проверка подлинности → Мобильные и классические приложения → URI перенаправления: subly://oauth/callback. Разрешения API → Microsoft Graph (делегированные): Files.ReadWrite.AppFolder, offline_access (при необходимости — согласие администратора). Скопируйте ID приложения (client), «Сохранить», затем «Подключить».",
   "sync_setup_webdav": "Базовый HTTPS-URL папки WebDAV (без имени файла в конце). Subly читает и пишет subly-sync-v2.sublysync в этой папке. Укажите логин и пароль, если сервер требует. Используйте только доверенный сервер.",
   "sync_field_gdrive_client_id": "OAuth Client ID (Google)",
@@ -618,9 +618,6 @@
   "sync_field_dropbox_app_key": "App key (Dropbox)",
   "sync_placeholder_dropbox_app_key": "Из консоли приложения Dropbox",
   "sync_help_dropbox_app_key": "App Console → ваше приложение → Settings → App key.",
-  "sync_field_dropbox_app_secret": "App secret (Dropbox)",
-  "sync_placeholder_dropbox_app_secret": "Там же в настройках приложения",
-  "sync_help_dropbox_app_secret": "Храните в секрете; Subly сохраняет его локально для обновления токена.",
   "sync_field_onedrive_client_id": "ID приложения (client ID, Microsoft)",
   "sync_placeholder_onedrive_client_id": "GUID из регистрации приложения",
   "sync_help_onedrive_client_id": "Регистрация приложения → Обзор → ID приложения (клиент). Перенаправление: subly://oauth/callback.",
@@ -852,5 +849,6 @@
   "pro_terms_note": "Подписка продлевается автоматически, пока вы не отмените её в аккаунте магазина. Покупка «Навсегда» оплачивается один раз.",
   "pro_link_terms": "Условия использования (EULA)",
   "pro_link_privacy": "Политика конфиденциальности",
-  "pro_free_count": "{n} из {limit} бесплатно"
+  "pro_free_count": "{n} из {limit} бесплатно",
+  "sync_oauth_expired": "Вход в облако истёк или был отозван. Нажмите «Подключить», чтобы войти снова."
 }

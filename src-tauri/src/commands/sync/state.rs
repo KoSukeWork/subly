@@ -10,12 +10,16 @@ pub struct SyncRuntime {
     /// PKCE `code_verifier` for the in-flight OAuth session (Google public client).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_pkce_verifier: Option<String>,
+    /// Redirect URI of the in-flight sign-in; the code exchange must repeat it exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_redirect_uri: Option<String>,
 }
 
 impl Default for SyncRuntime {
     fn default() -> Self {
         Self {
             oauth_pkce_verifier: None,
+            oauth_redirect_uri: None,
             status: sync_status_snapshot(&SyncConfig::default(), None),
             oauth_pending_provider: None,
         }
@@ -62,13 +66,11 @@ pub(crate) fn webdav_credentials_ready(cfg: &SyncConfig) -> bool {
 }
 
 pub(crate) fn dropbox_credentials_ready(cfg: &SyncConfig) -> bool {
-    !cfg.dropbox_app_key.trim().is_empty()
-        && crate::keyring_store::exists_for_background(super::config::KR_SYNC_DROPBOX_APP_SECRET)
-            .unwrap_or(false)
+    !super::config::dropbox_app_key(cfg).is_empty()
 }
 
 pub(crate) fn onedrive_credentials_ready(cfg: &SyncConfig) -> bool {
-    !cfg.onedrive_client_id.trim().is_empty()
+    !super::config::onedrive_client_id(cfg).is_empty()
 }
 
 fn oauth_provider_credentials_ready(provider: &SyncProviderType, cfg: &SyncConfig) -> bool {

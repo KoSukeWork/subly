@@ -1,8 +1,7 @@
 use super::{
     clear_oauth_tokens, exchange_oauth_code, load_sync_config, now_ts, provider_access_token,
-    provider_auth_url,
     provider_download, provider_upload, providers_list, save_oauth_tokens, save_sync_config,
-    set_dropbox_app_secret, set_webdav_password,
+    set_webdav_password,
     SyncEnableDto, SyncHasUpdateDto, SyncOkDto, SyncUiSchemaDto,
     sync_build_push_meta, sync_merge_with_tombstones, sync_payload_fits_limit, sync_push_revision_mismatch, sync_runtime,
     sync_should_pull, sync_oauth_message_key, oauth_credentials_missing_key, oauth_connect_ready,
@@ -265,13 +264,10 @@ pub async fn sync_dispatch_internal(
             match provider {
                 SyncProviderType::Gdrive => {}
                 SyncProviderType::Dropbox => {
-                    cfg.dropbox_app_key = credentials.app_key.unwrap_or_default();
-                    if let Some(s) = credentials.app_secret {
-                        set_dropbox_app_secret(&s)?;
-                    }
+                    cfg.dropbox_app_key = credentials.app_key.as_deref().unwrap_or_default().trim().to_owned();
                 }
                 SyncProviderType::Onedrive => {
-                    cfg.onedrive_client_id = credentials.client_id.unwrap_or_default();
+                    cfg.onedrive_client_id = credentials.client_id.as_deref().unwrap_or_default().trim().to_owned();
                 }
                 SyncProviderType::Webdav => {
                     cfg.webdav_url = credentials.server_url.as_deref().unwrap_or_default().trim().to_owned();
@@ -306,6 +302,7 @@ pub async fn sync_dispatch_internal(
             {
                 let mut rt = sync_runtime().lock().map_err(|_| crate::errors::AppError::SyncRuntimeLockPoisoned)?;
                 rt.oauth_pkce_verifier = None;
+                rt.oauth_redirect_uri = None;
                 rt.oauth_pending_provider = None;
             }
 
@@ -320,11 +317,7 @@ pub async fn sync_dispatch_internal(
                             auth_url: None,
                             message_key: Some(oauth_credentials_missing_key(&provider).to_string()),
                         })
-                    } else if let Some(url) = provider_auth_url(&provider, &cfg) {
-                        #[cfg(not(target_os = "ios"))]
-                        if provider == SyncProviderType::Gdrive {
-                            super::oauth_loopback::start(app.clone())?;
-                        }
+                    } else if let Some(url) = super::oauth::begin_authorize(&provider, &cfg, oauth_redirect_uri(&provider, &app)?)? {
                         save_sync_config(&cfg)?;
                         {
                             let mut rt = sync_runtime().lock().map_err(|_| crate::errors::AppError::SyncRuntimeLockPoisoned)?;
@@ -380,6 +373,7 @@ pub async fn sync_dispatch_internal(
                 let mut rt = sync_runtime().lock().map_err(|_| crate::errors::AppError::SyncRuntimeLockPoisoned)?;
                 rt.oauth_pending_provider = None;
                 rt.oauth_pkce_verifier = None;
+                rt.oauth_redirect_uri = None;
                 refresh_runtime_status(&cfg, &mut rt);
             }
             SyncDispatchData::Ok(SyncOkDto::success())
@@ -687,4 +681,22 @@ pub async fn sync_dispatch_internal(
     };
 
     Ok(SyncDispatchResponse { ok: true, event, data })
+}
+
+/// Where the provider sends the browser back after sign-in.
+/// Dropbox / OneDrive: the `subly://` deep link. Google rejects custom schemes: its iOS and
+/// Android clients take the bundle-id scheme, its desktop client a loopback receiver.
+fn oauth_redirect_uri(provider: &SyncProviderType, app: &tauri::AppHandle) -> Result<String, crate::errors::AppError> {
+    let _ = app;
+    if *provider != SyncProviderType::Gdrive {
+        return Ok(super::OAUTH_REDIRECT_URI.to_string());
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        Ok(super::config::GDRIVE_MOBILE_REDIRECT_URI.to_string())
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        super::oauth_loopback::start(app.clone())
+    }
 }

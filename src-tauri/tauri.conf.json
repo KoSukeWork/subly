@@ -36,7 +36,8 @@
       "mobile": [
         {
           "scheme": [
-            "subly"
+            "subly",
+            "com.s00d.subly"
           ],
           "appLink": false
         }

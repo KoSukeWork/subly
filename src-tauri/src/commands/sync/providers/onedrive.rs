@@ -1,11 +1,4 @@
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use super::super::{
-    decode_sync_payload, encode_sync_payload, OAUTH_REDIRECT_URI, SyncConfig, SyncPayload, SYNC_FILENAME,
-};
-
-fn enc_query(s: &str) -> String {
-    utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
-}
+use super::super::{decode_sync_payload, encode_sync_payload, SyncConfig, SyncPayload, SYNC_FILENAME};
 
 pub fn descriptor() -> super::ProviderInfo {
     super::ProviderInfo {
@@ -16,7 +9,8 @@ pub fn descriptor() -> super::ProviderInfo {
             super::ProviderField {
                 key: "onedriveClientId".to_string(),
                 label: "sync_field_onedrive_client_id".to_string(),
-                required: true,
+                // Optional once Subly ships its own client id (`config::ONEDRIVE_CLIENT_ID`).
+                required: super::super::config::ONEDRIVE_CLIENT_ID.is_empty(),
                 secret: false,
                 placeholder: Some("sync_placeholder_onedrive_client_id".to_string()),
                 input_type: Some("text".to_string()),
@@ -26,20 +20,8 @@ pub fn descriptor() -> super::ProviderInfo {
             },
         ],
         auth_kind: super::SyncAuthKind::Oauth,
-        requires_save_before_connect: true,
+        requires_save_before_connect: super::super::config::ONEDRIVE_CLIENT_ID.is_empty(),
     }
-}
-
-pub fn auth_url(cfg: &SyncConfig) -> Option<String> {
-    if cfg.onedrive_client_id.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state=onedrive",
-        enc_query(&cfg.onedrive_client_id),
-        enc_query(OAUTH_REDIRECT_URI),
-        enc_query("Files.ReadWrite.AppFolder offline_access"),
-    ))
 }
 
 pub(crate) fn onedrive_sync_message_key(err: &crate::errors::AppError) -> Option<&'static str> {
@@ -58,9 +40,15 @@ pub(crate) fn onedrive_sync_message_key(err: &crate::errors::AppError) -> Option
     None
 }
 
+const GRAPH: &str = "https://graph.microsoft.com";
+
 pub async fn download(_cfg: &SyncConfig, access_token: &str) -> Result<Option<SyncPayload>, crate::errors::AppError> {
+    download_at(GRAPH, access_token).await
+}
+
+pub(super) async fn download_at(base: &str, access_token: &str) -> Result<Option<SyncPayload>, crate::errors::AppError> {
     let resp = super::http_client()
-        .get(sync_file_content_url())
+        .get(sync_file_content_url(base))
         .bearer_auth(access_token)
         .send()
         .await
@@ -76,20 +64,24 @@ pub async fn download(_cfg: &SyncConfig, access_token: &str) -> Result<Option<Sy
 }
 
 /// Simple-upload URL of the sync file in the app folder (Graph allows up to 250 MB this way).
-fn sync_file_content_url() -> String {
+fn sync_file_content_url(base: &str) -> String {
     format!(
-        "https://graph.microsoft.com/v1.0/me/drive/special/approot:/{}:/content",
+        "{base}/v1.0/me/drive/special/approot:/{}:/content",
         SYNC_FILENAME
     )
 }
 
 pub async fn upload(_cfg: &SyncConfig, payload: &SyncPayload, access_token: &str) -> Result<(), crate::errors::AppError> {
+    upload_at(GRAPH, payload, access_token).await
+}
+
+pub(super) async fn upload_at(base: &str, payload: &SyncPayload, access_token: &str) -> Result<(), crate::errors::AppError> {
     // One PUT to the final path: Graph replaces the content atomically and keeps version history.
     // The old tmp + PATCH rename relied on `@microsoft.graph.conflictBehavior` in a PATCH body,
     // which driveitem-update does not document (rename onto an existing name fails with 409).
     let raw = encode_sync_payload(payload)?;
     let put = super::http_client()
-        .put(sync_file_content_url())
+        .put(sync_file_content_url(base))
         .bearer_auth(access_token)
         .header("Content-Type", "application/octet-stream")
         .body(raw)
@@ -109,7 +101,7 @@ pub async fn upload(_cfg: &SyncConfig, payload: &SyncPayload, access_token: &str
 mod tests {
     #[test]
     fn upload_and_download_share_the_final_path() {
-        let url = super::sync_file_content_url();
+        let url = super::sync_file_content_url(super::GRAPH);
         assert!(url.ends_with(&format!("approot:/{}:/content", super::SYNC_FILENAME)));
         assert!(!url.contains(".tmp"));
     }

@@ -1,4 +1,4 @@
-use super::super::{decode_sync_payload, encode_sync_payload, oauth, SyncConfig, SyncPayload, SYNC_FILENAME};
+use super::super::{decode_sync_payload, encode_sync_payload, SyncConfig, SyncPayload, SYNC_FILENAME};
 
 #[derive(Debug, serde::Deserialize)]
 struct GdriveFileRef {
@@ -22,10 +22,6 @@ pub fn descriptor() -> super::ProviderInfo {
     }
 }
 
-pub fn auth_url() -> Option<String> {
-    oauth::google_authorize_url().ok()
-}
-
 pub(crate) fn gdrive_sync_message_key(err: &crate::errors::AppError) -> Option<&'static str> {
     let msg = err.to_string().to_lowercase();
     // Own errors only: keys are tried in a chain, and a bare "401" match here used to label
@@ -45,9 +41,11 @@ pub(crate) fn gdrive_sync_message_key(err: &crate::errors::AppError) -> Option<&
 /// `files.list` for the sync file: skip trashed copies (they still match by name) and sort newest
 /// first, since without `orderBy` Drive returns matches in arbitrary order and `.first()` could pick
 /// a stale duplicate (two devices creating the file at once leave two with the same name).
-fn sync_file_list_url() -> String {
+const GOOGLE_API: &str = "https://www.googleapis.com";
+
+fn sync_file_list_url(base: &str) -> String {
     url::Url::parse_with_params(
-        "https://www.googleapis.com/drive/v3/files",
+        &format!("{base}/drive/v3/files"),
         &[
             ("spaces", "appDataFolder"),
             ("q", &format!("name='{SYNC_FILENAME}' and trashed=false")),
@@ -64,8 +62,12 @@ fn gdrive_http_err(context: &str, status: tauri_plugin_http::reqwest::StatusCode
 }
 
 pub async fn download(_cfg: &SyncConfig, access_token: &str) -> Result<Option<SyncPayload>, crate::errors::AppError> {
+    download_at(GOOGLE_API, access_token).await
+}
+
+pub(super) async fn download_at(base: &str, access_token: &str) -> Result<Option<SyncPayload>, crate::errors::AppError> {
     let client = super::http_client();
-    let list_url = sync_file_list_url();
+    let list_url = sync_file_list_url(base);
     let list_resp = client
         .get(list_url)
         .bearer_auth(access_token)
@@ -79,7 +81,7 @@ pub async fn download(_cfg: &SyncConfig, access_token: &str) -> Result<Option<Sy
     let file_id = list_json.files.first().map(|f| f.id.clone());
     let Some(file_id) = file_id else { return Ok(None) };
     let resp = client
-        .get(format!("https://www.googleapis.com/drive/v3/files/{}?alt=media", file_id))
+        .get(format!("{base}/drive/v3/files/{}?alt=media", file_id))
         .bearer_auth(access_token)
         .send()
         .await
@@ -95,8 +97,12 @@ pub async fn download(_cfg: &SyncConfig, access_token: &str) -> Result<Option<Sy
 }
 
 pub async fn upload(_cfg: &SyncConfig, payload: &SyncPayload, access_token: &str) -> Result<(), crate::errors::AppError> {
+    upload_at(GOOGLE_API, payload, access_token).await
+}
+
+pub(super) async fn upload_at(base: &str, payload: &SyncPayload, access_token: &str) -> Result<(), crate::errors::AppError> {
     let client = super::http_client();
-    let list_url = sync_file_list_url();
+    let list_url = sync_file_list_url(base);
     let list_resp = client
         .get(list_url)
         .bearer_auth(access_token)
@@ -129,9 +135,9 @@ pub async fn upload(_cfg: &SyncConfig, payload: &SyncPayload, access_token: &str
 
     let has_existing = file_id.is_some();
     let url = if let Some(id) = file_id {
-        format!("https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=multipart", id)
+        format!("{base}/upload/drive/v3/files/{}?uploadType=multipart", id)
     } else {
-        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart".to_string()
+        format!("{base}/upload/drive/v3/files?uploadType=multipart")
     };
     let req = if has_existing { client.patch(url) } else { client.post(url) };
     let resp = req
@@ -151,7 +157,7 @@ pub async fn upload(_cfg: &SyncConfig, payload: &SyncPayload, access_token: &str
 mod tests {
     #[test]
     fn list_url_skips_trash_and_orders_newest_first() {
-        let u = url::Url::parse(&super::sync_file_list_url()).unwrap();
+        let u = url::Url::parse(&super::sync_file_list_url(super::GOOGLE_API)).unwrap();
         let q: std::collections::HashMap<_, _> = u.query_pairs().into_owned().collect();
         assert!(q["q"].ends_with("and trashed=false"));
         assert_eq!(q["orderBy"], "modifiedTime desc");

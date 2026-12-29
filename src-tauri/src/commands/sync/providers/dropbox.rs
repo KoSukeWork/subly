@@ -1,11 +1,4 @@
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use super::super::{
-    decode_sync_payload, encode_sync_payload, OAUTH_REDIRECT_URI, SyncConfig, SyncPayload, SYNC_FILENAME,
-};
-
-fn enc_query(s: &str) -> String {
-    utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
-}
+use super::super::{decode_sync_payload, encode_sync_payload, SyncConfig, SyncPayload, SYNC_FILENAME};
 
 fn dropbox_final_path() -> String {
     format!("/Apps/Subly/{}", SYNC_FILENAME)
@@ -20,7 +13,8 @@ pub fn descriptor() -> super::ProviderInfo {
             super::ProviderField {
                 key: "dropboxAppKey".to_string(),
                 label: "sync_field_dropbox_app_key".to_string(),
-                required: true,
+                // Optional once Subly ships its own app key (`config::DROPBOX_APP_KEY`).
+                required: super::super::config::DROPBOX_APP_KEY.is_empty(),
                 secret: false,
                 placeholder: Some("sync_placeholder_dropbox_app_key".to_string()),
                 input_type: Some("text".to_string()),
@@ -28,32 +22,10 @@ pub fn descriptor() -> super::ProviderInfo {
                 validation: Some(super::ProviderFieldValidation { min_length: Some(8), pattern: None }),
                 has_saved_value: None,
             },
-            super::ProviderField {
-                key: "dropboxAppSecret".to_string(),
-                label: "sync_field_dropbox_app_secret".to_string(),
-                required: true,
-                secret: true,
-                placeholder: Some("sync_placeholder_dropbox_app_secret".to_string()),
-                input_type: Some("password".to_string()),
-                help_text: Some("sync_help_dropbox_app_secret".to_string()),
-                validation: Some(super::ProviderFieldValidation { min_length: Some(8), pattern: None }),
-                has_saved_value: None,
-            },
         ],
         auth_kind: super::SyncAuthKind::Oauth,
-        requires_save_before_connect: true,
+        requires_save_before_connect: super::super::config::DROPBOX_APP_KEY.is_empty(),
     }
-}
-
-pub fn auth_url(cfg: &SyncConfig) -> Option<String> {
-    if cfg.dropbox_app_key.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "https://www.dropbox.com/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&token_access_type=offline&state=dropbox",
-        enc_query(&cfg.dropbox_app_key),
-        enc_query(OAUTH_REDIRECT_URI),
-    ))
 }
 
 pub(crate) fn dropbox_sync_message_key(err: &crate::errors::AppError) -> Option<&'static str> {
@@ -72,9 +44,15 @@ pub(crate) fn dropbox_sync_message_key(err: &crate::errors::AppError) -> Option<
     None
 }
 
+const DROPBOX_CONTENT: &str = "https://content.dropboxapi.com";
+
 pub async fn download(_cfg: &SyncConfig, access_token: &str) -> Result<Option<SyncPayload>, crate::errors::AppError> {
+    download_at(DROPBOX_CONTENT, access_token).await
+}
+
+pub(super) async fn download_at(base: &str, access_token: &str) -> Result<Option<SyncPayload>, crate::errors::AppError> {
     let resp = super::http_client()
-        .post("https://content.dropboxapi.com/2/files/download")
+        .post(format!("{base}/2/files/download"))
         .header("Authorization", format!("Bearer {}", access_token))
         .header(
             "Dropbox-API-Arg",
@@ -107,6 +85,10 @@ fn dropbox_upload_arg(path: &str) -> String {
 }
 
 pub async fn upload(_cfg: &SyncConfig, payload: &SyncPayload, access_token: &str) -> Result<(), crate::errors::AppError> {
+    upload_at(DROPBOX_CONTENT, payload, access_token).await
+}
+
+pub(super) async fn upload_at(base: &str, payload: &SyncPayload, access_token: &str) -> Result<(), crate::errors::AppError> {
     let client = super::http_client();
     let raw = encode_sync_payload(payload)?;
     // `files/upload` commits atomically, so write straight to the final path. The old tmp + `move_v2`
@@ -114,7 +96,7 @@ pub async fn upload(_cfg: &SyncConfig, payload: &SyncPayload, access_token: &str
     let fin = dropbox_final_path();
 
     let put = client
-        .post("https://content.dropboxapi.com/2/files/upload")
+        .post(format!("{base}/2/files/upload"))
         .header("Authorization", format!("Bearer {}", access_token))
         .header("Content-Type", "application/octet-stream")
         .header(

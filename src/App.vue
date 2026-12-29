@@ -181,9 +181,10 @@ function parseOAuthUrl(url: string): { code: string; provider: "gdrive" | "dropb
   try {
     const parsed = new URL(url);
     const isSublyCallback = parsed.protocol === "subly:" && parsed.host === "oauth" && parsed.pathname === "/callback";
-    // Google only: iOS bundle-id scheme, or the Rust loopback receiver on desktop/Android (oauth_loopback.rs).
+    // Google only: bundle-id scheme on iOS/Android, or the Rust loopback receiver on desktop
+    // (oauth_loopback.rs, random port).
     const isGoogleCallback = (parsed.protocol === "com.s00d.subly:" && parsed.pathname === "/oauthredirect")
-      || (parsed.protocol === "http:" && parsed.host === "127.0.0.1:53682");
+      || (parsed.protocol === "http:" && parsed.hostname === "127.0.0.1");
     if (!isSublyCallback && !isGoogleCallback) return null;
 
     const code = parsed.searchParams.get("code");

@@ -1,6 +1,6 @@
 mod config;
 pub(crate) mod oauth;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod oauth_loopback;
 mod icloud_resolve;
 mod orchestrator;
@@ -15,19 +15,19 @@ pub use types::{SyncProviderType, SyncStatusDto};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) use config::{
     clear_oauth_tokens, load_oauth_tokens, load_sync_config, save_oauth_tokens, save_sync_config,
-    set_dropbox_app_secret, set_webdav_password, token_key, webdav_password, KR_SYNC_DROPBOX_APP_SECRET,
+    set_webdav_password, token_key, webdav_password, KR_SYNC_DROPBOX_APP_SECRET,
     KR_SYNC_WEBDAV_PASSWORD, MAX_SYNC_PAYLOAD_BYTES, OAUTH_REDIRECT_URI, SYNC_FILENAME, SYNC_ICLOUD_FOLDER,
 };
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub(crate) use config::{
     clear_oauth_tokens, load_oauth_tokens, load_sync_config, save_oauth_tokens, save_sync_config,
-    set_dropbox_app_secret, set_webdav_password, token_key, webdav_password, KR_SYNC_DROPBOX_APP_SECRET,
+    set_webdav_password, token_key, webdav_password, KR_SYNC_DROPBOX_APP_SECRET,
     KR_SYNC_WEBDAV_PASSWORD, MAX_SYNC_PAYLOAD_BYTES, OAUTH_REDIRECT_URI, SYNC_FILENAME,
 };
 pub(crate) use wire::{decode_sync_payload, encode_sync_payload};
 pub(crate) use oauth::{exchange_oauth_code, provider_access_token, sync_oauth_message_key};
 pub(crate) use orchestrator::{sync_dispatch_internal, SyncDispatchCommand, SyncDispatchResponse};
-pub(crate) use providers::{provider_auth_url, provider_download, provider_upload, providers_list, webdav_test_connection};
+pub(crate) use providers::{provider_download, provider_upload, providers_list, webdav_test_connection};
 pub(crate) use state::{
     oauth_connect_ready, oauth_credentials_missing_key, refresh_runtime_status, sync_runtime,
     webdav_credentials_ready,
@@ -101,8 +101,6 @@ pub struct SyncCredentialsDto {
     pub client_secret: Option<String>,
     #[serde(alias = "dropboxAppKey")]
     pub app_key: Option<String>,
-    #[serde(alias = "dropboxAppSecret")]
-    pub app_secret: Option<String>,
     #[serde(alias = "webdavUrl")]
     pub server_url: Option<String>,
     #[serde(alias = "webdavUsername")]
@@ -518,12 +516,10 @@ mod tests {
     #[test]
     fn oauth_settings_accept_dropbox_and_onedrive_form_fields() {
         let dropbox: SyncCredentialsDto = serde_json::from_value(serde_json::json!({
-            "dropboxAppKey": "dropbox-key",
-            "dropboxAppSecret": "dropbox-secret"
+            "dropboxAppKey": "dropbox-key"
         }))
         .unwrap();
         assert_eq!(dropbox.app_key.as_deref(), Some("dropbox-key"));
-        assert_eq!(dropbox.app_secret.as_deref(), Some("dropbox-secret"));
 
         let onedrive: SyncCredentialsDto = serde_json::from_value(serde_json::json!({
             "onedriveClientId": "onedrive-id"
@@ -555,12 +551,16 @@ mod tests {
     }
 
     #[test]
-    fn dropbox_oauth_requires_key_and_saved_secret() {
+    fn oauth_connect_needs_an_app_key_only_without_a_built_in_one() {
         let mut cfg = SyncConfig::default();
-        assert!(!dropbox_credentials_ready(&cfg));
-        assert!(!oauth_connect_ready(&SyncProviderType::Dropbox, &cfg));
+        let builtin_dropbox = !crate::commands::sync::config::DROPBOX_APP_KEY.is_empty();
+        let builtin_onedrive = !crate::commands::sync::config::ONEDRIVE_CLIENT_ID.is_empty();
+        assert_eq!(dropbox_credentials_ready(&cfg), builtin_dropbox);
+        assert_eq!(onedrive_credentials_ready(&cfg), builtin_onedrive);
+        // No app secret any more: the user's own key alone is enough (PKCE).
         cfg.dropbox_app_key = "appkey12345678".to_string();
-        assert!(!dropbox_credentials_ready(&cfg));
+        assert!(dropbox_credentials_ready(&cfg));
+        assert!(oauth_connect_ready(&SyncProviderType::Dropbox, &cfg));
         cfg.onedrive_client_id = "client-id-12345678".to_string();
         assert!(onedrive_credentials_ready(&cfg));
         assert_eq!(

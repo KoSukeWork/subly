@@ -76,17 +76,27 @@ OAuth providers (GDrive, Dropbox, OneDrive) enable sync after `sync_oauth_finish
 2. UI opens browser (`openUrl`) and shows `SyncOAuthModal`.
 3. The provider returns the code and provider state to the callback:
 
-   | Provider / platform | Redirect | Delivered by |
-   |---|---|---|
-   | Google, iOS (iOS client) | `com.s00d.subly:/oauthredirect` | deep link (scheme in `tauri.ios.conf.json` + `Info.plist`) |
-   | Google, desktop + Android (desktop client) | `http://127.0.0.1:53682/` | `oauth_loopback.rs` emits it as `deep-link:single-instance` |
-   | Dropbox, OneDrive | `subly://oauth/callback` | deep link |
+   | Provider / platform | Client | Redirect | Delivered by |
+   |---|---|---|---|
+   | Google, iOS | iOS client | `com.s00d.subly:/oauthredirect` | deep link (`tauri.ios.conf.json` + `Info.plist`) |
+   | Google, Android | Android client ("Enable custom URI scheme", package + Play signing SHA-1) | `com.s00d.subly:/oauthredirect` | deep link (`tauri.conf.json` mobile + `AndroidManifest.xml`) |
+   | Google, desktop | Desktop client | `http://127.0.0.1:<random port>/` | `oauth_loopback.rs` emits it as `deep-link:single-instance` |
+   | Dropbox, OneDrive | Subly's built-in app, or the user's own | `subly://oauth/callback` | deep link |
 
-   Google rejects custom schemes such as `subly://` ("doesn't comply with Google's OAuth 2.0 policy"); the
-   iOS client accepts only its bundle-id scheme, the desktop client only loopback. The desktop client also
-   needs its client secret at the token endpoint: `SUBLY_GDRIVE_CLIENT_SECRET` at build time (GitHub secret
-   in the release workflows). Without it Google Drive answers `sync_gdrive_not_configured` on desktop/Android.
-   macOS sandbox needs `com.apple.security.network.server` for the loopback receiver.
+   Every provider uses the authorization code flow with PKCE (S256); `begin_authorize` keeps the verifier
+   and redirect for the exchange. No Dropbox / Microsoft secret. Google rules (policies page):
+   one client per platform type, custom schemes such as `subly://` rejected, loopback not allowed for
+   Android/iOS clients, a random loopback port on desktop. The desktop client still needs its secret at
+   the token endpoint: `SUBLY_GDRIVE_CLIENT_SECRET` at build time (GitHub secret in the release
+   workflows); a build without it, or without an Android client id (`config::gdrive_oauth_client_id`),
+   answers `sync_gdrive_not_configured`. macOS sandbox needs `com.apple.security.network.server` for the
+   loopback receiver.
+
+   Google project checklist: consent screen **In production** (in "Testing" refresh tokens die after
+   7 days), scope `drive.appdata` (non-sensitive: brand verification only). Built-in Dropbox / Microsoft
+   ids live in `config::DROPBOX_APP_KEY` / `ONEDRIVE_CLIENT_ID` (empty = users enter their own); a
+   Dropbox app needs production approval before 50 linked users. A revoked or expired refresh token
+   (`invalid_grant`) shows `sync_oauth_expired`.
 4. `App.vue` → `finishOAuth` → `sync_oauth_finish` stores tokens, sets `enabled = true`.
 5. **Cancel** → `sync_disable_provider` clears pending state.
 
@@ -98,10 +108,11 @@ OAuth providers (GDrive, Dropbox, OneDrive) enable sync after `sync_oauth_finish
 |-----|------|
 | `sync_oauth_required` | Pull/push without stored tokens |
 | `sync_oauth_pkce_missing` | GDrive PKCE verifier lost (restart mid-flow) |
-| `sync_dropbox_credentials_missing` | Connect before Save key/secret |
+| `sync_oauth_expired` | Refresh token revoked/expired (`invalid_grant`): sign in again |
+| `sync_dropbox_credentials_missing` | Connect without an app key (no built-in one) |
 | `sync_onedrive_credentials_missing` | Connect before Save client ID |
 | `sync_webdav_credentials_missing` | Connect / test without URL+user |
-| `sync_gdrive_not_configured` | Desktop/Android build without `SUBLY_GDRIVE_CLIENT_SECRET` |
+| `sync_gdrive_not_configured` | Desktop build without `SUBLY_GDRIVE_CLIENT_SECRET`, or no Android client id |
 | `sync_gdrive_unauthorized` | GDrive HTTP 401 |
 | `sync_webdav_auth_failed` | WebDAV 401/403 |
 | `sync_webdav_unreachable` | WebDAV network/TLS errors and unexpected HTTP statuses |
@@ -160,14 +171,20 @@ What the automated tests cover, and what still needs a real account:
 | Layer | Test | Catches |
 |---|---|---|
 | UI ↔ backend field names | `providers::tests::every_form_field_key_round_trips_through_backend_types` | form keys dropped on Save (issue #2) |
+| Drive / Dropbox / Graph I/O | `providers::tests::{gdrive,dropbox,onedrive}_round_trip` against in-memory fakes (`providers::testkit`, wiremock) | create vs update (no duplicate Drive file), overwrite, empty remote = `None`, paths and headers |
+| Error mapping | `expired_access_token_is_an_auth_error`, `server_errors_never_read_as_missing_file` | 401 named for the UI; 429/5xx never read as "no file" (would overwrite other devices) |
+| Token endpoint | `oauth::tests::token_endpoint_exchange_and_refresh`, `revoked_refresh_token_asks_to_sign_in_again` | PKCE verifier + redirect sent, no secret, refresh keeps the token, `invalid_grant` |
+| Authorize URLs | `oauth::tests::authorize_urls_use_pkce_and_name_the_provider` | PKCE, state, offline access per provider |
 | WebDAV I/O | `webdav::tests::webdav_round_trip_against_a_real_server` (in-process `dav-server`) | probe, PUT `.tmp` + MOVE, download, overwrite, 401, 404 |
-| Google redirect accepted | `oauth::tests::google_accepts_*` (ignored, network) | client/redirect rejected by Google policy |
-| Loopback receiver | `oauth_loopback::tests::*` | callback URL handed to the UI |
-| iOS callback scheme | `config::tests::google_ios_redirect_scheme_is_a_registered_deep_link` | scheme missing from deep links / Info.plist |
+| WebDAV on Nextcloud | `webdav_round_trip_against_env_server` (ignored; CI runs it against a Nextcloud service) | Nextcloud paths, MOVE, auth |
+| Google accepts client + redirect | `oauth::tests::google_accepts_*` (ignored, network) | client/redirect rejected by Google policy |
+| Loopback receiver | `oauth_loopback::tests::*` | callback handed to the UI; abandoned receivers stop |
+| Mobile callback scheme | `config::tests::google_mobile_redirect_scheme_is_a_registered_deep_link` | scheme missing from iOS/Android deep links |
 
-Real accounts only: Google token exchange and Drive upload/download, Dropbox and OneDrive app
-registrations (redirect `subly://oauth/callback`), a second device pulling the file. Use the smoke
-checklist above; a WebDAV account to try against: any Nextcloud, or `rclone serve webdav <dir> --user u --pass p`.
+Real accounts only: the actual sign-in in a browser, live Drive/Dropbox/OneDrive quirks, a second
+device pulling the file, iCloud. Use the smoke checklist above. Next step when test accounts exist: a
+nightly `workflow_dispatch` job with refresh tokens as secrets running the same round trip live (as
+OpenDAL and rclone do).
 
 Real-device / TestFlight smoke required; simulator may strip iCloud entitlements.
 

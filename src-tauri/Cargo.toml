@@ -120,6 +120,8 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
 ureq = { version = "3", default-features = true }
+# Fake Drive / Dropbox / Graph / token endpoints for provider and OAuth tests.
+wiremock = "0.6"
 
 [profile.release]
 opt-level = "z" # Оптимизация для размера

@@ -10,6 +10,17 @@ on:
 jobs:
   backend-tests:
     runs-on: ubuntu-22.04
+    services:
+      # Real WebDAV server for the WebDAV provider round trip (webdav_round_trip_against_env_server).
+      nextcloud:
+        image: nextcloud:31-apache
+        ports:
+          - 8080:80
+        env:
+          SQLITE_DATABASE: nextcloud
+          NEXTCLOUD_ADMIN_USER: subly
+          NEXTCLOUD_ADMIN_PASSWORD: subly-ci-password
+          NEXTCLOUD_TRUSTED_DOMAINS: localhost
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +69,20 @@ jobs:
           set -o pipefail
           pnpm test:backend 2>&1 | tee backend-tests.log
 
+      - name: WebDAV round trip against Nextcloud
+        env:
+          SUBLY_TEST_WEBDAV_URL: http://localhost:8080/remote.php/dav/files/subly/Subly/
+          SUBLY_TEST_WEBDAV_USER: subly
+          SUBLY_TEST_WEBDAV_PASS: subly-ci-password
+        run: |
+          set -o pipefail
+          # Nextcloud installs itself on first start (~1 min): retry until WebDAV answers.
+          curl -sf --retry 60 --retry-delay 5 --retry-all-errors -u subly:subly-ci-password \
+            -X PROPFIND -H 'Depth: 0' -o /dev/null http://localhost:8080/remote.php/dav/files/subly/
+          curl -sf -u subly:subly-ci-password -X MKCOL "$SUBLY_TEST_WEBDAV_URL"
+          cargo test --manifest-path src-tauri/Cargo.toml --lib webdav_round_trip_against_env_server \
+            -- --ignored 2>&1 | tee webdav-nextcloud.log
+
       - name: Run restart smoke suite
         run: |
           set -o pipefail
@@ -77,3 +102,4 @@ jobs:
             backend-tests.log
             restart-smoke.log
             known-risks.log
+            webdav-nextcloud.log

@@ -396,36 +396,35 @@ mod tests {
         format!("http://{addr}/dav/Subly/")
     }
 
-    fn sample_payload(revision: &str) -> crate::commands::sync::SyncPayload {
-        use crate::commands::sync::types::{SyncMeta, SyncPayload};
-        SyncPayload {
-            data: crate::commands::seed::seed_get_default_data().unwrap(),
-            app_config: crate::models::AppConfigDoc::default(),
-            meta: SyncMeta {
-                last_synced_at: 1,
-                updated_at: 2,
-                device_id: "device-a".into(),
-                revision: Some(revision.into()),
-                schema_version: Some(2),
-            },
-            tombstones: vec![],
-        }
-    }
-
     /// Full provider round trip against a real WebDAV server: probe, empty download, upload
     /// (PUT .tmp + MOVE), download, overwrite, and a wrong password.
     #[test]
     fn webdav_round_trip_against_a_real_server() {
+        round_trip(&spawn_webdav_server(), "user", "pass");
+    }
+
+    /// Same round trip against a server from the environment: CI runs it against Nextcloud
+    /// (`/remote.php/dav/files/<user>/Subly/`), which differs from dav-server in paths, MOVE and
+    /// auth. `SUBLY_TEST_WEBDAV_URL=… SUBLY_TEST_WEBDAV_USER=… SUBLY_TEST_WEBDAV_PASS=…
+    /// cargo test --lib webdav_round_trip_against_env -- --ignored`
+    #[test]
+    #[ignore = "needs SUBLY_TEST_WEBDAV_URL / _USER / _PASS"]
+    fn webdav_round_trip_against_env_server() {
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
+        round_trip(&var("SUBLY_TEST_WEBDAV_URL"), &var("SUBLY_TEST_WEBDAV_USER"), &var("SUBLY_TEST_WEBDAV_PASS"));
+    }
+
+    fn round_trip(url: &str, user: &str, password: &str) {
         use super::{download_with, upload_with};
-        let url = spawn_webdav_server();
+        use crate::commands::sync::providers::testkit::sample_payload;
         let cfg = SyncConfig {
-            webdav_url: url.clone(),
-            webdav_username: "user".to_owned(),
+            webdav_url: url.to_owned(),
+            webdav_username: user.to_owned(),
             ..Default::default()
         };
-        let pass = || "pass".to_owned();
+        let pass = || password.to_owned();
         tauri::async_runtime::block_on(async {
-            let probe = probe_folder(Url::parse(&url).unwrap(), "user", pass()).await.unwrap();
+            let probe = probe_folder(Url::parse(url).unwrap(), user, pass()).await.unwrap();
             assert!(probe.ok, "probe: {:?}", probe.message_key);
 
             assert!(download_with(&cfg, pass()).await.unwrap().is_none());
@@ -439,9 +438,9 @@ mod tests {
             let got = download_with(&cfg, pass()).await.unwrap().unwrap();
             assert_eq!(got.meta.revision.as_deref(), Some("r2"));
 
-            let bad = probe_folder(Url::parse(&url).unwrap(), "user", "wrong".to_owned()).await.unwrap();
+            let bad = probe_folder(Url::parse(url).unwrap(), user, "wrong".to_owned()).await.unwrap();
             assert_eq!(bad.message_key.as_deref(), Some("sync_webdav_auth_failed"));
-            let missing = probe_folder(Url::parse(&format!("{url}nope/")).unwrap(), "user", pass()).await.unwrap();
+            let missing = probe_folder(Url::parse(&format!("{url}nope/")).unwrap(), user, pass()).await.unwrap();
             assert_eq!(missing.message_key.as_deref(), Some("sync_webdav_folder_not_found"));
             assert!(upload_with(&cfg, "wrong".to_owned(), &sample_payload("r3")).await.is_err());
         });
