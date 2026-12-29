@@ -58,8 +58,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 1.1.2
-        CFBundleVersion: "10015"
+        CFBundleShortVersionString: 1.1.3
+        CFBundleVersion: "10016"
         NSUbiquitousContainers:
           iCloud.com.s00d.subly:
             NSUbiquitousContainerIsDocumentScopePublic: true
@@ -131,8 +131,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.s00d.subly.widget
         PRODUCT_NAME: SublyWidgetExtension
         INFOPLIST_FILE: ../../ios-apple/SublyWidget/Info.plist
-        MARKETING_VERSION: 1.1.2
-        CURRENT_PROJECT_VERSION: "10015"
+        MARKETING_VERSION: 1.1.3
+        CURRENT_PROJECT_VERSION: "10016"
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: 16.0
         SWIFT_VERSION: "5.0"

@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-29
+
+### Fixed
+
+- **Cloud sync** (issue #2): saved provider settings are kept, and Connect opens the sign-in page for Google Drive, Dropbox and OneDrive. WebDAV settings are saved, checked against the server, and failures say what is wrong (address, password, missing folder, redirect).
+- **Google Drive:** sign-in works on every platform. Google rejected the old `subly://` callback; iOS and Android now return through the app's bundle-id link and desktop through a local address on a random port.
+- **Dropbox:** the sync file sits at the root of the app folder (`Apps/Subly-1`) instead of a nested `Apps/Subly` folder inside it.
+
+### Changed
+
+- **Dropbox and OneDrive** work without registering your own developer app: Subly ships its own. Your own app key is still accepted, under "Use your own app key (optional)". Dropbox no longer needs an app secret.
+- Every cloud sign-in uses PKCE. An expired or revoked sign-in asks you to connect again instead of failing the sync.
+
 ## [1.1.2] - 2026-12-18
 
 ### Fixed
