@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ProBadge from "@/components/pro/ProBadge.vue";
-import { ref, computed, onMounted, onBeforeUnmount, reactive, watch } from "vue";
+import { ref, computed, onBeforeUnmount, reactive, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useToast } from "@/composables/useToast";
 import {
@@ -59,16 +59,26 @@ const isSaving = ref<SyncProviderType | null>(null);
 const formValues = reactive<Record<string, Record<string, string>>>({});
 const fieldErrors = reactive<Record<string, string>>({});
 const isTestingWebdav = ref(false);
+const isSettingUpProvider = computed(() => isSaving.value !== null || isConnecting.value || isTestingWebdav.value);
 
-onMounted(() => {
+watch(allProviders, (providers) => {
   const cfg = getSyncSettings();
-  allProviders.value.forEach((provider) => {
+  for (const provider of providers) {
+    if (formValues[provider.type]) continue;
     const values: Record<string, string> = {};
     (provider.fields ?? []).forEach((f) => {
       values[f.key] = (cfg as unknown as Record<string, string>)[f.key] ?? "";
     });
     formValues[provider.type] = values;
-  });
+  }
+}, { immediate: true });
+
+const webdavSettingsSaved = computed(() => {
+  const form = formValues.webdav;
+  const settings = getSyncSettings();
+  return form && form.webdavUrl.trim() === settings.webdavUrl.trim()
+    && form.webdavUsername.trim() === settings.webdavUsername.trim()
+    && !form.webdavPassword.trim();
 });
 
 const showRevisionConflict = ref(false);
@@ -124,6 +134,7 @@ function validateProviderFields(provider: SyncProviderSchema, silentClear = fals
 }
 
 function canConnect(provider: SyncProviderSchema): boolean {
+  if (provider.type === "webdav") return canSave(provider) && !!webdavSettingsSaved.value;
   if (!provider.requiresSaveBeforeConnect) return true;
   return canSave(provider);
 }
@@ -424,6 +435,7 @@ async function handleConflictForcePush() {
                 v-if="field.secret"
                 v-model="formValues[provider.type][field.key]"
                 :has-saved-value="!!field.hasSavedValue"
+                :disabled="isSettingUpProvider"
                 size="sm"
                 :placeholder="field.placeholder ? t(field.placeholder) : ''"
               />
@@ -432,6 +444,7 @@ async function handleConflictForcePush() {
                 v-model="formValues[provider.type][field.key]"
                 :type="field.inputType || 'text'"
                 :placeholder="field.placeholder ? t(field.placeholder) : ''"
+                :disabled="isSettingUpProvider"
                 :class="ui.field({ class: 'h-8 py-1 text-xs' })"
               />
               <p v-if="field.secret && field.hasSavedValue && !(formValues[provider.type][field.key] ?? '').trim()"
@@ -444,12 +457,15 @@ async function handleConflictForcePush() {
               </p>
             </div>
           </template>
+          <p v-if="provider.type === 'webdav' && canSave(provider) && !webdavSettingsSaved" class="text-xs text-text-muted">
+            {{ t("sync_webdav_credentials_missing") }}
+          </p>
           <div class="flex flex-wrap gap-2 pt-1">
             <button
               v-if="(provider.fields ?? []).length > 0"
               type="button"
               @click="saveProvider(provider)"
-              :disabled="isSaving === provider.type || !canSave(provider)"
+              :disabled="isSettingUpProvider || !canSave(provider)"
               :class="button({ size: 'sm' })"
             >
               <Save :size="12" />{{ isSaving === provider.type ? t("sync_saving") : t("sync_save_credentials") }}
@@ -458,7 +474,7 @@ async function handleConflictForcePush() {
               v-if="provider.type === 'webdav'"
               type="button"
               @click="handleTestWebdav"
-              :disabled="isTestingWebdav || !canSave(provider)"
+              :disabled="isSettingUpProvider || !canConnect(provider)"
               :class="button({ size: 'sm' })"
             >
               {{ isTestingWebdav ? t("sync_checking") : t("sync_webdav_test_connection") }}
@@ -466,7 +482,7 @@ async function handleConflictForcePush() {
             <button
               type="button"
               @click="connectProvider(provider.type)"
-              :disabled="isConnecting || !canConnect(provider)"
+              :disabled="isSettingUpProvider || !canConnect(provider)"
               :class="button({ intent: 'primary', size: 'sm' })"
             >
               {{ t("sync_connect") }}

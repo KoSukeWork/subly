@@ -97,8 +97,11 @@ pub struct SyncCredentialsDto {
     pub client_secret: Option<String>,
     pub app_key: Option<String>,
     pub app_secret: Option<String>,
+    #[serde(alias = "webdavUrl")]
     pub server_url: Option<String>,
+    #[serde(alias = "webdavUsername")]
     pub username: Option<String>,
+    #[serde(alias = "webdavPassword")]
     pub password: Option<String>,
 }
 
@@ -452,18 +455,7 @@ pub async fn sync_dismiss_pending_update(
 #[tauri::command]
 pub async fn sync_webdav_test_connection(_app: tauri::AppHandle) -> Result<SyncOkDto, crate::errors::AppError> {
     let cfg = load_sync_config()?;
-    match webdav_test_connection(&cfg).await {
-        Ok(()) => Ok(SyncOkDto::success()),
-        Err(e) => {
-            if let Some(key) = providers::provider_io_message_key(&e) {
-                Ok(SyncOkDto::fail(key))
-            } else if e.to_string().contains("credentials missing") {
-                Ok(SyncOkDto::fail("sync_webdav_credentials_missing"))
-            } else {
-                Err(e)
-            }
-        }
-    }
+    webdav_test_connection(&cfg).await
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
