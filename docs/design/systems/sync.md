@@ -91,7 +91,7 @@ OAuth providers (GDrive, Dropbox, OneDrive) enable sync after `sync_oauth_finish
 | `sync_webdav_credentials_missing` | Connect / test without URL+user |
 | `sync_gdrive_unauthorized` | GDrive HTTP 401 |
 | `sync_webdav_auth_failed` | WebDAV 401/403 |
-| `sync_webdav_unreachable` | WebDAV network/TLS errors |
+| `sync_webdav_unreachable` | WebDAV network/TLS errors and unexpected HTTP statuses |
 | `sync_webdav_invalid_url` | Invalid WebDAV folder URL |
 | `sync_webdav_folder_not_found` | WebDAV 404/410 during the connection probe |
 | `sync_webdav_redirect` | WebDAV folder URL redirected the connection probe |

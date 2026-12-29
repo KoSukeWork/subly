@@ -99,24 +99,24 @@ async fn probe_folder(
         .timeout(std::time::Duration::from_secs(15))
         .send()
         .await;
-    match response {
+    Ok(match response {
         Ok(response) => connection_result(response.status()),
-        Err(_) => Ok(SyncOkDto::fail("sync_webdav_unreachable")),
-    }
+        Err(_) => SyncOkDto::fail("sync_webdav_unreachable"),
+    })
 }
 
-fn connection_result(status: StatusCode) -> Result<SyncOkDto, crate::errors::AppError> {
+fn connection_result(status: StatusCode) -> SyncOkDto {
     let message_key = match status {
-        StatusCode::MULTI_STATUS => return Ok(SyncOkDto::success()),
+        StatusCode::MULTI_STATUS => return SyncOkDto::success(),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "sync_webdav_auth_failed",
         StatusCode::NOT_FOUND | StatusCode::GONE => "sync_webdav_folder_not_found",
         StatusCode::OK | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => {
             "sync_webdav_not_supported"
         }
         status if status.is_redirection() => "sync_webdav_redirect",
-        _ => return Err(format!("WebDAV PROPFIND returned HTTP {status}").into()),
+        _ => "sync_webdav_unreachable",
     };
-    Ok(SyncOkDto::fail(message_key))
+    SyncOkDto::fail(message_key)
 }
 
 pub async fn download(cfg: &SyncConfig) -> Result<Option<SyncPayload>, crate::errors::AppError> {
@@ -234,8 +234,8 @@ fn status_error(context: &str, resp: &tauri_plugin_http::reqwest::Response) -> c
 
 #[cfg(test)]
 mod tests {
-    use super::{connection_result, descriptor, probe_folder, StatusCode, Url};
-    use crate::commands::sync::SyncCredentialsDto;
+    use super::{connection_result, descriptor, probe_folder, test_connection, StatusCode, Url};
+    use crate::commands::sync::{SyncConfig, SyncCredentialsDto};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::time::Duration;
@@ -254,6 +254,34 @@ mod tests {
         assert_eq!(credentials.server_url.as_deref(), Some(url));
         assert_eq!(credentials.username.as_deref(), Some("account"));
         assert_eq!(credentials.password.as_deref(), Some("app-password"));
+    }
+
+    #[test]
+    fn test_connection_requires_url_and_username() {
+        for (url, username) in [("", "user"), ("https://example.com/dav/Subly/", "  ")] {
+            let cfg = SyncConfig {
+                webdav_url: url.to_owned(),
+                webdav_username: username.to_owned(),
+                ..Default::default()
+            };
+            let result = tauri::async_runtime::block_on(test_connection(&cfg)).unwrap();
+            assert!(!result.ok);
+            assert_eq!(result.message_key.as_deref(), Some("sync_webdav_credentials_missing"));
+        }
+    }
+
+    #[test]
+    fn test_connection_rejects_invalid_and_non_http_urls() {
+        for url in ["example.com/dav/Subly/", "ftp://example.com/dav/Subly/"] {
+            let cfg = SyncConfig {
+                webdav_url: url.to_owned(),
+                webdav_username: "user".to_owned(),
+                ..Default::default()
+            };
+            let result = tauri::async_runtime::block_on(test_connection(&cfg)).unwrap();
+            assert!(!result.ok);
+            assert_eq!(result.message_key.as_deref(), Some("sync_webdav_invalid_url"));
+        }
     }
 
     #[test]
@@ -286,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_reports_auth_folder_and_protocol_errors_separately() {
+    fn probe_maps_http_failures_to_message_keys() {
         for (status, key) in [
             (StatusCode::UNAUTHORIZED, "sync_webdav_auth_failed"),
             (StatusCode::FORBIDDEN, "sync_webdav_auth_failed"),
@@ -295,12 +323,13 @@ mod tests {
             (StatusCode::OK, "sync_webdav_not_supported"),
             (StatusCode::METHOD_NOT_ALLOWED, "sync_webdav_not_supported"),
             (StatusCode::NOT_IMPLEMENTED, "sync_webdav_not_supported"),
+            (StatusCode::INTERNAL_SERVER_ERROR, "sync_webdav_unreachable"),
+            (StatusCode::SERVICE_UNAVAILABLE, "sync_webdav_unreachable"),
         ] {
-            let result = connection_result(status).unwrap();
+            let result = connection_result(status);
             assert!(!result.ok);
             assert_eq!(result.message_key.as_deref(), Some(key));
         }
-        assert!(connection_result(StatusCode::SERVICE_UNAVAILABLE).is_err());
     }
 
     /// Auth, lock, quota and server errors must not trigger the direct-PUT fallback.
