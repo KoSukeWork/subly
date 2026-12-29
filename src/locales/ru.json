@@ -586,6 +586,7 @@
   "sync_dropbox_credentials_missing": "Сохраните App key и App secret Dropbox перед подключением.",
   "sync_onedrive_credentials_missing": "Сохраните ID приложения (client ID) Microsoft перед подключением.",
   "sync_webdav_credentials_missing": "Укажите URL WebDAV и имя пользователя (и пароль при необходимости), затем «Сохранить».",
+  "sync_gdrive_not_configured": "Вход в Google Drive недоступен в этой сборке.",
   "sync_gdrive_unauthorized": "Доступ к Google Диску истёк. Отключите и подключите снова.",
   "sync_gdrive_error": "Ошибка синхронизации Google Диска. Повторите или переподключитесь.",
   "sync_dropbox_error": "Ошибка синхронизации Dropbox. Проверьте учётные данные.",

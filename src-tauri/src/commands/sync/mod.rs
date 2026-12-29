@@ -1,5 +1,7 @@
 mod config;
 pub(crate) mod oauth;
+#[cfg(not(target_os = "ios"))]
+mod oauth_loopback;
 mod icloud_resolve;
 mod orchestrator;
 pub(crate) mod providers;
@@ -561,7 +563,10 @@ mod tests {
         assert!(!dropbox_credentials_ready(&cfg));
         cfg.onedrive_client_id = "client-id-12345678".to_string();
         assert!(onedrive_credentials_ready(&cfg));
-        assert!(oauth_connect_ready(&SyncProviderType::Gdrive, &cfg));
+        assert_eq!(
+            oauth_connect_ready(&SyncProviderType::Gdrive, &cfg),
+            crate::commands::sync::config::gdrive_oauth_configured()
+        );
     }
 
     #[test]

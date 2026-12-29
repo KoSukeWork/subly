@@ -74,7 +74,19 @@ OAuth providers (GDrive, Dropbox, OneDrive) enable sync after `sync_oauth_finish
 
 1. User taps **Connect** → `sync_enable_provider` returns `awaitingOAuth: true` + `authUrl` (does **not** set `enabled` yet).
 2. UI opens browser (`openUrl`) and shows `SyncOAuthModal`.
-3. The provider returns the code and provider state to the configured callback. Google Drive on iOS uses its Google client URL scheme and `/oauthredirect`. The other flows use `subly://oauth/callback`.
+3. The provider returns the code and provider state to the callback:
+
+   | Provider / platform | Redirect | Delivered by |
+   |---|---|---|
+   | Google, iOS (iOS client) | `com.s00d.subly:/oauthredirect` | deep link (scheme in `tauri.ios.conf.json` + `Info.plist`) |
+   | Google, desktop + Android (desktop client) | `http://127.0.0.1:53682/` | `oauth_loopback.rs` emits it as `deep-link:single-instance` |
+   | Dropbox, OneDrive | `subly://oauth/callback` | deep link |
+
+   Google rejects custom schemes such as `subly://` ("doesn't comply with Google's OAuth 2.0 policy"); the
+   iOS client accepts only its bundle-id scheme, the desktop client only loopback. The desktop client also
+   needs its client secret at the token endpoint: `SUBLY_GDRIVE_CLIENT_SECRET` at build time (GitHub secret
+   in the release workflows). Without it Google Drive answers `sync_gdrive_not_configured` on desktop/Android.
+   macOS sandbox needs `com.apple.security.network.server` for the loopback receiver.
 4. `App.vue` → `finishOAuth` → `sync_oauth_finish` stores tokens, sets `enabled = true`.
 5. **Cancel** → `sync_disable_provider` clears pending state.
 
@@ -89,6 +101,7 @@ OAuth providers (GDrive, Dropbox, OneDrive) enable sync after `sync_oauth_finish
 | `sync_dropbox_credentials_missing` | Connect before Save key/secret |
 | `sync_onedrive_credentials_missing` | Connect before Save client ID |
 | `sync_webdav_credentials_missing` | Connect / test without URL+user |
+| `sync_gdrive_not_configured` | Desktop/Android build without `SUBLY_GDRIVE_CLIENT_SECRET` |
 | `sync_gdrive_unauthorized` | GDrive HTTP 401 |
 | `sync_webdav_auth_failed` | WebDAV 401/403 |
 | `sync_webdav_unreachable` | WebDAV network/TLS errors and unexpected HTTP statuses |
@@ -139,7 +152,22 @@ Logs: filter `[subly][icloud]` in Console.app.
 ```bash
 pnpm test:backend   # includes icloud_resolve unit tests
 pnpm build
+cd src-tauri && cargo test --lib google_accepts -- --ignored   # asks Google about our clients (network)
 ```
+
+What the automated tests cover, and what still needs a real account:
+
+| Layer | Test | Catches |
+|---|---|---|
+| UI ↔ backend field names | `providers::tests::every_form_field_key_round_trips_through_backend_types` | form keys dropped on Save (issue #2) |
+| WebDAV I/O | `webdav::tests::webdav_round_trip_against_a_real_server` (in-process `dav-server`) | probe, PUT `.tmp` + MOVE, download, overwrite, 401, 404 |
+| Google redirect accepted | `oauth::tests::google_accepts_*` (ignored, network) | client/redirect rejected by Google policy |
+| Loopback receiver | `oauth_loopback::tests::*` | callback URL handed to the UI |
+| iOS callback scheme | `config::tests::google_ios_redirect_scheme_is_a_registered_deep_link` | scheme missing from deep links / Info.plist |
+
+Real accounts only: Google token exchange and Drive upload/download, Dropbox and OneDrive app
+registrations (redirect `subly://oauth/callback`), a second device pulling the file. Use the smoke
+checklist above; a WebDAV account to try against: any Nextcloud, or `rclone serve webdav <dir> --user u --pass p`.
 
 Real-device / TestFlight smoke required; simulator may strip iCloud entitlements.
 

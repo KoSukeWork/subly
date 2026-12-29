@@ -321,6 +321,10 @@ pub async fn sync_dispatch_internal(
                             message_key: Some(oauth_credentials_missing_key(&provider).to_string()),
                         })
                     } else if let Some(url) = provider_auth_url(&provider, &cfg) {
+                        #[cfg(not(target_os = "ios"))]
+                        if provider == SyncProviderType::Gdrive {
+                            super::oauth_loopback::start(app.clone())?;
+                        }
                         save_sync_config(&cfg)?;
                         {
                             let mut rt = sync_runtime().lock().map_err(|_| crate::errors::AppError::SyncRuntimeLockPoisoned)?;

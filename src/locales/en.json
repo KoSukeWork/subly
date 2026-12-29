@@ -586,6 +586,7 @@
   "sync_dropbox_credentials_missing": "Save Dropbox App key and App secret before connecting.",
   "sync_onedrive_credentials_missing": "Save your Microsoft Application (client) ID before connecting.",
   "sync_webdav_credentials_missing": "Enter WebDAV URL and username (and password if required), then Save.",
+  "sync_gdrive_not_configured": "Google Drive sign-in is not available in this build.",
   "sync_gdrive_unauthorized": "Google Drive access expired. Disconnect and connect again.",
   "sync_gdrive_error": "Google Drive sync failed. Try again or reconnect.",
   "sync_dropbox_error": "Dropbox sync failed. Check credentials and try again.",

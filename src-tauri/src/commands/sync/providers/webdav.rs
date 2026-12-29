@@ -123,7 +123,10 @@ pub async fn download(cfg: &SyncConfig) -> Result<Option<SyncPayload>, crate::er
     if cfg.webdav_url.is_empty() || cfg.webdav_username.is_empty() {
         return Ok(None);
     }
-    let pwd = webdav_password()?;
+    download_with(cfg, webdav_password()?).await
+}
+
+async fn download_with(cfg: &SyncConfig, pwd: String) -> Result<Option<SyncPayload>, crate::errors::AppError> {
     let url = item_url(&cfg.webdav_url, SYNC_FILENAME);
     let resp = super::http_client_no_redirect()
         .get(url)
@@ -148,7 +151,10 @@ pub async fn upload(cfg: &SyncConfig, payload: &SyncPayload) -> Result<(), crate
     if cfg.webdav_url.is_empty() || cfg.webdav_username.is_empty() {
         return Err(crate::errors::AppError::from("webdav credentials missing"));
     }
-    let pwd = webdav_password()?;
+    upload_with(cfg, webdav_password()?, payload).await
+}
+
+async fn upload_with(cfg: &SyncConfig, pwd: String, payload: &SyncPayload) -> Result<(), crate::errors::AppError> {
     let tmp_name = tmp_filename();
     let tmp_url = item_url(&cfg.webdav_url, &tmp_name);
     let final_url = item_url(&cfg.webdav_url, SYNC_FILENAME);
@@ -330,6 +336,115 @@ mod tests {
             assert!(!result.ok);
             assert_eq!(result.message_key.as_deref(), Some(key));
         }
+    }
+
+    /// Starts a real WebDAV server (dav-server, in memory) on a random port that accepts only
+    /// `user:pass` (Basic), with a `/dav/Subly/` folder. Returns the folder URL.
+    fn spawn_webdav_server() -> String {
+        use dav_server::{body::Body, memfs::MemFs, memls::MemLs, DavHandler};
+        use hyper::{server::conn::http1, service::service_fn};
+        use hyper_util::rt::TokioIo;
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+            rt.block_on(async move {
+                let dav = DavHandler::builder()
+                    .filesystem(MemFs::new())
+                    .locksystem(MemLs::new())
+                    .build_handler();
+                let mkcol = hyper::Request::builder()
+                    .method("MKCOL")
+                    .uri("/dav/")
+                    .body(Body::empty())
+                    .unwrap();
+                assert!(dav.handle(mkcol).await.status().is_success());
+                let mkcol = hyper::Request::builder()
+                    .method("MKCOL")
+                    .uri("/dav/Subly/")
+                    .body(Body::empty())
+                    .unwrap();
+                assert!(dav.handle(mkcol).await.status().is_success());
+
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                tx.send(listener.local_addr().unwrap()).unwrap();
+                loop {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let dav = dav.clone();
+                    tokio::spawn(async move {
+                        let service = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                            let dav = dav.clone();
+                            async move {
+                                let authorized = req
+                                    .headers()
+                                    .get("authorization")
+                                    .is_some_and(|v| v == "Basic dXNlcjpwYXNz");
+                                if !authorized {
+                                    let mut res = hyper::Response::new(Body::empty());
+                                    *res.status_mut() = hyper::StatusCode::UNAUTHORIZED;
+                                    return Ok::<_, std::convert::Infallible>(res);
+                                }
+                                Ok(dav.handle(req).await)
+                            }
+                        });
+                        let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
+                    });
+                }
+            });
+        });
+        let addr = rx.recv().unwrap();
+        format!("http://{addr}/dav/Subly/")
+    }
+
+    fn sample_payload(revision: &str) -> crate::commands::sync::SyncPayload {
+        use crate::commands::sync::types::{SyncMeta, SyncPayload};
+        SyncPayload {
+            data: crate::commands::seed::seed_get_default_data().unwrap(),
+            app_config: crate::models::AppConfigDoc::default(),
+            meta: SyncMeta {
+                last_synced_at: 1,
+                updated_at: 2,
+                device_id: "device-a".into(),
+                revision: Some(revision.into()),
+                schema_version: Some(2),
+            },
+            tombstones: vec![],
+        }
+    }
+
+    /// Full provider round trip against a real WebDAV server: probe, empty download, upload
+    /// (PUT .tmp + MOVE), download, overwrite, and a wrong password.
+    #[test]
+    fn webdav_round_trip_against_a_real_server() {
+        use super::{download_with, upload_with};
+        let url = spawn_webdav_server();
+        let cfg = SyncConfig {
+            webdav_url: url.clone(),
+            webdav_username: "user".to_owned(),
+            ..Default::default()
+        };
+        let pass = || "pass".to_owned();
+        tauri::async_runtime::block_on(async {
+            let probe = probe_folder(Url::parse(&url).unwrap(), "user", pass()).await.unwrap();
+            assert!(probe.ok, "probe: {:?}", probe.message_key);
+
+            assert!(download_with(&cfg, pass()).await.unwrap().is_none());
+
+            upload_with(&cfg, pass(), &sample_payload("r1")).await.unwrap();
+            let got = download_with(&cfg, pass()).await.unwrap().unwrap();
+            assert_eq!(got.meta.revision.as_deref(), Some("r1"));
+            assert_eq!(got.meta.device_id, "device-a");
+
+            upload_with(&cfg, pass(), &sample_payload("r2")).await.unwrap();
+            let got = download_with(&cfg, pass()).await.unwrap().unwrap();
+            assert_eq!(got.meta.revision.as_deref(), Some("r2"));
+
+            let bad = probe_folder(Url::parse(&url).unwrap(), "user", "wrong".to_owned()).await.unwrap();
+            assert_eq!(bad.message_key.as_deref(), Some("sync_webdav_auth_failed"));
+            let missing = probe_folder(Url::parse(&format!("{url}nope/")).unwrap(), "user", pass()).await.unwrap();
+            assert_eq!(missing.message_key.as_deref(), Some("sync_webdav_folder_not_found"));
+            assert!(upload_with(&cfg, "wrong".to_owned(), &sample_payload("r3")).await.is_err());
+        });
     }
 
     /// Auth, lock, quota and server errors must not trigger the direct-PUT fallback.

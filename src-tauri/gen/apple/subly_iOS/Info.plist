@@ -55,10 +55,10 @@
 		<dict>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq</string>
+				<string>com.s00d.subly</string>
 			</array>
 			<key>CFBundleURLName</key>
-			<string>com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq</string>
+			<string>com.s00d.subly</string>
 		</dict>
 	</array>
 	<key>NSCameraUsageDescription</key>

@@ -6,7 +6,7 @@ use super::{
     load_oauth_tokens, now_ts, save_oauth_tokens, token_key, OAuthTokens, SyncConfig, SyncProviderType,
     OAUTH_REDIRECT_URI,
 };
-use super::config::{dropbox_app_secret, gdrive_oauth_client_id, gdrive_oauth_redirect_uri};
+use super::config::{dropbox_app_secret, gdrive_oauth_client_id, gdrive_oauth_client_secret, gdrive_oauth_redirect_uri};
 use super::state::sync_runtime;
 
 fn enc_query(s: &str) -> String {
@@ -41,7 +41,7 @@ pub(crate) fn google_authorize_url() -> Result<String, crate::errors::AppError> 
     Ok(format!(
         "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state=gdrive&access_type=offline&prompt=consent&code_challenge={}&code_challenge_method=S256",
         enc_query(client_id),
-        enc_query(gdrive_oauth_redirect_uri()),
+        enc_query(&gdrive_oauth_redirect_uri()),
         enc_query(scope),
         enc_query(&challenge),
     ))
@@ -81,16 +81,17 @@ pub async fn exchange_oauth_code(
                     "google oauth: PKCE verifier missing — open Connect again and complete sign-in in one flow",
                 )
             })?;
-            (
-                "https://oauth2.googleapis.com/token",
-                vec![
-                    ("code", code.to_string()),
-                    ("client_id", gdrive_oauth_client_id().to_string()),
-                    ("code_verifier", verifier),
-                    ("redirect_uri", gdrive_oauth_redirect_uri().to_string()),
-                    ("grant_type", "authorization_code".to_string()),
-                ],
-            )
+            let mut body = vec![
+                ("code", code.to_string()),
+                ("client_id", gdrive_oauth_client_id().to_string()),
+                ("code_verifier", verifier),
+                ("redirect_uri", gdrive_oauth_redirect_uri()),
+                ("grant_type", "authorization_code".to_string()),
+            ];
+            if let Some(secret) = gdrive_oauth_client_secret() {
+                body.push(("client_secret", secret.to_string()));
+            }
+            ("https://oauth2.googleapis.com/token", body)
         }
         SyncProviderType::Dropbox => (
             "https://api.dropbox.com/oauth2/token",
@@ -145,14 +146,17 @@ pub async fn refresh_oauth_token(
 ) -> Result<OAuthTokens, crate::errors::AppError> {
     let client = super::providers::http_client();
     let (url, body) = match provider {
-        SyncProviderType::Gdrive => (
-            "https://oauth2.googleapis.com/token",
-            vec![
+        SyncProviderType::Gdrive => {
+            let mut body = vec![
                 ("refresh_token", tokens.refresh_token.clone()),
                 ("client_id", gdrive_oauth_client_id().to_string()),
                 ("grant_type", "refresh_token".to_string()),
-            ],
-        ),
+            ];
+            if let Some(secret) = gdrive_oauth_client_secret() {
+                body.push(("client_secret", secret.to_string()));
+            }
+            ("https://oauth2.googleapis.com/token", body)
+        }
         SyncProviderType::Dropbox => (
             "https://api.dropbox.com/oauth2/token",
             vec![
@@ -234,4 +238,44 @@ pub fn sync_oauth_message_key(err: &crate::errors::AppError) -> Option<&'static 
         return Some("sync_oauth_required");
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    /// Asks Google whether it accepts our client + redirect: an accepted request goes to the
+    /// sign-in page, a rejected one to `/signin/oauth/error`. Network, so not in the default run:
+    /// `cargo test --lib google_accepts -- --ignored`.
+    fn google_accepts(auth_url: &str) -> bool {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let res = agent.get(auth_url).call().expect("google reachable");
+        let location = res.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        assert!(!location.is_empty(), "no redirect from Google: {}", res.status());
+        !location.contains("/oauth/error")
+    }
+
+    #[test]
+    #[ignore = "network: asks accounts.google.com"]
+    fn google_accepts_this_platforms_client_and_redirect() {
+        let url = super::google_authorize_url().unwrap();
+        assert!(google_accepts(&url), "Google rejected {url}");
+    }
+
+    /// The iOS client accepts its bundle-id scheme, not `subly://` and not the reversed client id.
+    #[test]
+    #[ignore = "network: asks accounts.google.com"]
+    fn google_accepts_the_ios_client_redirect() {
+        let url = |redirect: &str| {
+            format!(
+                "https://accounts.google.com/o/oauth2/v2/auth?client_id=237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq.apps.googleusercontent.com&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.appdata&code_challenge={}&code_challenge_method=S256",
+                super::enc_query(redirect),
+                super::pkce_challenge_s256("verifier-verifier-verifier-verifier-verifier"),
+            )
+        };
+        assert!(google_accepts(&url(super::super::config::GDRIVE_IOS_REDIRECT_URI)));
+        assert!(!google_accepts(&url("subly://oauth/callback")));
+    }
 }
