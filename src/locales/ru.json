@@ -606,8 +606,8 @@
   "sync_provider_webdav": "WebDAV",
   "sync_setup_icloud": "Контейнер iCloud iCloud.com.s00d.subly → Documents/Subly-v1/subly-sync-v2.sublysync (в «Файлах» — папка Subly при включённом iCloud Drive). Войдите в Apple ID, включите iCloud Drive. «Подключить» (ключи API не нужны). Первый раз: «Отправить в облако», затем на других устройствах — «Загрузить и применить».",
   "sync_setup_gdrive": "Нажмите «Подключить» и войдите в Google. Встроенный OAuth (PKCE) и доступ только к скрытой папке приложения на Диске. Создавать проект в Google Cloud и вставлять Client ID/Secret не нужно.",
-  "sync_setup_dropbox": "Нажмите «Подключить» и войдите в Dropbox. Subly хранит файл в Apps/Subly-1 (доступ только к папке приложения). Необязательно: свой App key (Dropbox App Console, App folder, PKCE разрешён, redirect subly://oauth/callback).",
-  "sync_setup_onedrive": "Нажмите «Подключить» и войдите в аккаунт Microsoft. Subly хранит файл в OneDrive → Приложения → Subly (доступ только к папке приложения). Необязательно: свой Application (client) ID (регистрация в Entra, redirect subly://oauth/callback для Mobile and desktop, Graph: Files.ReadWrite.AppFolder + offline_access).",
+  "sync_setup_dropbox": "Нажмите «Подключить» и войдите в Dropbox. Subly получает доступ только к своей папке Apps/Subly-1.",
+  "sync_setup_onedrive": "Нажмите «Подключить» и войдите в аккаунт Microsoft. Subly получает доступ только к своей папке Приложения/Subly.",
   "sync_setup_webdav": "Базовый HTTPS-URL папки WebDAV (без имени файла в конце). Subly читает и пишет subly-sync-v2.sublysync в этой папке. Укажите логин и пароль, если сервер требует. Используйте только доверенный сервер.",
   "sync_field_gdrive_client_id": "OAuth Client ID (Google)",
   "sync_placeholder_gdrive_client_id": "например 123456789-abc.apps.googleusercontent.com",
@@ -617,10 +617,10 @@
   "sync_help_gdrive_client_secret": "Показывается при создании клиента; при утере можно сбросить на той же странице.",
   "sync_field_dropbox_app_key": "App key (Dropbox)",
   "sync_placeholder_dropbox_app_key": "Из консоли приложения Dropbox",
-  "sync_help_dropbox_app_key": "App Console → ваше приложение → Settings → App key.",
+  "sync_help_dropbox_app_key": "Оставьте пустым, чтобы использовать приложение Subly. Своё: Dropbox App Console → Scoped access, App folder, разрешить PKCE, redirect subly://oauth/callback; скопируйте App key.",
   "sync_field_onedrive_client_id": "ID приложения (client ID, Microsoft)",
   "sync_placeholder_onedrive_client_id": "GUID из регистрации приложения",
-  "sync_help_onedrive_client_id": "Регистрация приложения → Обзор → ID приложения (клиент). Перенаправление: subly://oauth/callback.",
+  "sync_help_onedrive_client_id": "Оставьте пустым, чтобы использовать приложение Subly. Своё: регистрация в Entra, redirect subly://oauth/callback для Mobile and desktop, Graph: Files.ReadWrite.AppFolder + offline_access.",
   "sync_field_webdav_url": "Базовый URL WebDAV",
   "sync_placeholder_webdav_url": "https://example.com/remote.php/dav/files/user/Subly-v1",
   "sync_help_webdav_url": "URL папки, где разрешён файл subly-sync-v2.sublysync (должен начинаться с http:// или https://).",
@@ -850,5 +850,6 @@
   "pro_link_terms": "Условия использования (EULA)",
   "pro_link_privacy": "Политика конфиденциальности",
   "pro_free_count": "{n} из {limit} бесплатно",
-  "sync_oauth_expired": "Вход в облако истёк или был отозван. Нажмите «Подключить», чтобы войти снова."
+  "sync_oauth_expired": "Вход в облако истёк или был отозван. Нажмите «Подключить», чтобы войти снова.",
+  "sync_own_app_key": "Свой ключ приложения (необязательно)"
 }

@@ -146,6 +146,12 @@ function canSave(provider: SyncProviderSchema): boolean {
   return schema.safeParse(formValues[provider.type] ?? {}).success;
 }
 
+/** Every field optional: Subly ships its own app for this provider, a user key only overrides it. */
+function ownKeyOptional(provider: SyncProviderSchema): boolean {
+  const fields = provider.fields ?? [];
+  return fields.length > 0 && fields.every((f) => !f.required);
+}
+
 let syncValidateTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleValidateExpandedProvider() {
   if (syncValidateTimer != null) clearTimeout(syncValidateTimer);
@@ -428,48 +434,65 @@ async function handleConflictForcePush() {
           <p class="text-xs text-text-muted leading-relaxed border-b border-border pb-3 mb-1">
             {{ t(`sync_setup_${provider.type}`) }}
           </p>
-          <template v-for="field in (provider.fields ?? [])" :key="field.key">
-            <div>
-              <label :class="ui.fieldLabel()">{{ t(field.label) }}</label>
-              <SecretInput
-                v-if="field.secret"
-                v-model="formValues[provider.type][field.key]"
-                :has-saved-value="!!field.hasSavedValue"
-                :disabled="isSettingUpProvider"
-                size="sm"
-                :placeholder="field.placeholder ? t(field.placeholder) : ''"
-              />
-              <input
-                v-else
-                v-model="formValues[provider.type][field.key]"
-                :type="field.inputType || 'text'"
-                :placeholder="field.placeholder ? t(field.placeholder) : ''"
-                :disabled="isSettingUpProvider"
-                :class="ui.field({ class: 'h-8 py-1 text-xs' })"
-              />
-              <p v-if="field.secret && field.hasSavedValue && !(formValues[provider.type][field.key] ?? '').trim()"
-                class="mt-1 text-[11px] text-success">
-                {{ t('ai_api_key_configured') }}
-              </p>
-              <p v-if="field.helpText" class="mt-1 text-[11px] text-text-muted">{{ t(field.helpText) }}</p>
-              <p v-if="fieldErrors[`${provider.type}:${field.key}`]" :class="ui.fieldError()">
-                {{ fieldErrors[`${provider.type}:${field.key}`] }}
-              </p>
+          <!-- Providers with a built-in app (Dropbox, OneDrive): own key is optional, folded away so
+               the card reads "tap Connect", not "enter a token first". -->
+          <component
+            :is="ownKeyOptional(provider) ? 'details' : 'div'"
+            v-if="(provider.fields ?? []).length > 0"
+            class="group space-y-2"
+          >
+            <summary
+              v-if="ownKeyOptional(provider)"
+              class="flex cursor-pointer select-none list-none items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary [&::-webkit-details-marker]:hidden"
+            >
+              <ChevronRight :size="14" class="transition-transform group-open:rotate-90" />
+              {{ t("sync_own_app_key") }}
+            </summary>
+            <template v-for="field in (provider.fields ?? [])" :key="field.key">
+              <div>
+                <label :class="ui.fieldLabel()">{{ t(field.label) }}</label>
+                <SecretInput
+                  v-if="field.secret"
+                  v-model="formValues[provider.type][field.key]"
+                  :has-saved-value="!!field.hasSavedValue"
+                  :disabled="isSettingUpProvider"
+                  size="sm"
+                  :placeholder="field.placeholder ? t(field.placeholder) : ''"
+                />
+                <input
+                  v-else
+                  v-model="formValues[provider.type][field.key]"
+                  :type="field.inputType || 'text'"
+                  :placeholder="field.placeholder ? t(field.placeholder) : ''"
+                  :disabled="isSettingUpProvider"
+                  :class="ui.field({ class: 'h-8 py-1 text-xs' })"
+                />
+                <p v-if="field.secret && field.hasSavedValue && !(formValues[provider.type][field.key] ?? '').trim()"
+                  class="mt-1 text-[11px] text-success">
+                  {{ t('ai_api_key_configured') }}
+                </p>
+                <p v-if="field.helpText" class="mt-1 text-[11px] text-text-muted">{{ t(field.helpText) }}</p>
+                <p v-if="fieldErrors[`${provider.type}:${field.key}`]" :class="ui.fieldError()">
+                  {{ fieldErrors[`${provider.type}:${field.key}`] }}
+                </p>
+              </div>
+            </template>
+            <div class="pt-1">
+              <button
+                v-if="(provider.fields ?? []).length > 0"
+                type="button"
+                @click="saveProvider(provider)"
+                :disabled="isSettingUpProvider || !canSave(provider)"
+                :class="button({ size: 'sm' })"
+              >
+                <Save :size="12" />{{ isSaving === provider.type ? t("sync_saving") : t("sync_save_credentials") }}
+              </button>
             </div>
-          </template>
+          </component>
           <p v-if="provider.type === 'webdav' && canSave(provider) && !webdavSettingsSaved" class="text-xs text-text-muted">
             {{ t("sync_webdav_credentials_missing") }}
           </p>
           <div class="flex flex-wrap gap-2 pt-1">
-            <button
-              v-if="(provider.fields ?? []).length > 0"
-              type="button"
-              @click="saveProvider(provider)"
-              :disabled="isSettingUpProvider || !canSave(provider)"
-              :class="button({ size: 'sm' })"
-            >
-              <Save :size="12" />{{ isSaving === provider.type ? t("sync_saving") : t("sync_save_credentials") }}
-            </button>
             <button
               v-if="provider.type === 'webdav'"
               type="button"
