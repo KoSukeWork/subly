@@ -33,12 +33,12 @@ pub const OAUTH_REDIRECT_URI: &str = "subly://oauth/callback";
 /// `sync_gdrive_not_configured`.
 pub fn gdrive_oauth_client_id() -> &'static str {
     if cfg!(target_os = "ios") {
-        "237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq.apps.googleusercontent.com"
+        "199851164787-m29tfbngup6auo0995fdon359go6qhpv.apps.googleusercontent.com"
     } else if cfg!(target_os = "android") {
         // Android client (package com.s00d.subly + Play signing SHA-1, "Enable custom URI scheme").
-        ""
+        "199851164787-r1v2p4get26eei3lfd5bt872fl4tm46m.apps.googleusercontent.com"
     } else {
-        "237019351467-ankaki2h3esl0ml5pqodgvqtdgqcfrhp.apps.googleusercontent.com"
+        "199851164787-udnndt7m7vb8qafd0sa4ncdf9vpa363h.apps.googleusercontent.com"
     }
 }
 

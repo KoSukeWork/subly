@@ -316,19 +316,25 @@ mod tests {
         assert!(google_accepts(u.as_str()), "Google rejected {u}");
     }
 
-    /// The iOS client accepts its bundle-id scheme, not `subly://` and not the reversed client id.
+    /// The iOS and Android clients accept the bundle-id scheme, not `subly://`.
     #[test]
     #[ignore = "network: asks accounts.google.com"]
-    fn google_accepts_the_ios_client_redirect() {
-        let url = |redirect: &str| {
+    fn google_accepts_the_mobile_clients_redirect() {
+        let url = |client: &str, redirect: &str| {
             format!(
-                "https://accounts.google.com/o/oauth2/v2/auth?client_id=237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq.apps.googleusercontent.com&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.appdata&code_challenge={}&code_challenge_method=S256",
+                "https://accounts.google.com/o/oauth2/v2/auth?client_id={client}&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.appdata&code_challenge={}&code_challenge_method=S256",
                 super::enc_query(redirect),
                 super::pkce_challenge_s256("verifier-verifier-verifier-verifier-verifier"),
             )
         };
-        assert!(google_accepts(&url(super::super::config::GDRIVE_MOBILE_REDIRECT_URI)));
-        assert!(!google_accepts(&url("subly://oauth/callback")));
+        for client in [
+            "199851164787-m29tfbngup6auo0995fdon359go6qhpv.apps.googleusercontent.com", // iOS
+            "199851164787-r1v2p4get26eei3lfd5bt872fl4tm46m.apps.googleusercontent.com", // Android
+        ] {
+            let ok = url(client, super::super::config::GDRIVE_MOBILE_REDIRECT_URI);
+            assert!(google_accepts(&ok), "Google rejected {ok}");
+            assert!(!google_accepts(&url(client, "subly://oauth/callback")), "{client} accepted subly://");
+        }
     }
 
     fn tokens(refresh: &str) -> super::OAuthTokens {
