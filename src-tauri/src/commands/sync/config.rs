@@ -64,8 +64,8 @@ pub(crate) fn gdrive_oauth_configured() -> bool {
 /// Subly's own Dropbox app (App folder, PKCE, redirect `subly://oauth/callback`). Not secret.
 pub(super) const DROPBOX_APP_KEY: &str = "ljia0fzv6znqfby";
 /// Subly's own Microsoft app ("Mobile and desktop applications", personal + work accounts,
-/// redirect `subly://oauth/callback`). Not secret. Empty until registered.
-pub(super) const ONEDRIVE_CLIENT_ID: &str = "";
+/// redirect `subly://oauth/callback`). Not secret.
+pub(super) const ONEDRIVE_CLIENT_ID: &str = "23db2967-6a6d-492f-b526-386e9b3372ef";
 
 /// The user's own app key when entered, else Subly's built-in one.
 pub(crate) fn dropbox_app_key(cfg: &SyncConfig) -> String {
