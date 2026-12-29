@@ -76,6 +76,7 @@ impl SyncOkDto {
 #[serde(rename_all = "camelCase")]
 pub struct SyncEnableDto {
     pub ok: bool,
+    #[serde(rename = "awaitingOAuth", alias = "awaitingOauth")]
     pub awaiting_oauth: Option<bool>,
     pub auth_url: Option<String>,
     /// i18n key when `ok` is false (e.g. `sync_icloud_unavailable`).
@@ -93,9 +94,12 @@ pub struct SyncHasUpdateDto {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncCredentialsDto {
+    #[serde(alias = "onedriveClientId")]
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    #[serde(alias = "dropboxAppKey")]
     pub app_key: Option<String>,
+    #[serde(alias = "dropboxAppSecret")]
     pub app_secret: Option<String>,
     pub server_url: Option<String>,
     pub username: Option<String>,
@@ -480,7 +484,10 @@ pub fn sync_icloud_debug_state() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{sync_merge_app_data, sync_merge_with_tombstones, sync_push_revision_mismatch};
+    use super::{
+        sync_merge_app_data, sync_merge_with_tombstones, sync_push_revision_mismatch,
+        SyncCredentialsDto, SyncEnableDto,
+    };
     use crate::commands::sync::state::{
         dropbox_credentials_ready, oauth_connect_ready, onedrive_credentials_ready, sync_status_snapshot,
         webdav_credentials_ready,
@@ -498,6 +505,37 @@ mod tests {
         assert!(!status.enabled);
         assert!(status.oauth_pending);
         assert_eq!(status.oauth_pending_provider, Some(SyncProviderType::Gdrive));
+    }
+
+    #[test]
+    fn oauth_enable_serializes_the_browser_launch_fields() {
+        let auth_url = "https://accounts.google.com/o/oauth2/v2/auth";
+        let response = SyncEnableDto {
+            ok: true,
+            awaiting_oauth: Some(true),
+            auth_url: Some(auth_url.to_owned()),
+            message_key: None,
+        };
+        let json = serde_json::to_value(response).unwrap();
+        assert_eq!(json["awaitingOAuth"], true);
+        assert_eq!(json["authUrl"], auth_url);
+    }
+
+    #[test]
+    fn oauth_settings_accept_dropbox_and_onedrive_form_fields() {
+        let dropbox: SyncCredentialsDto = serde_json::from_value(serde_json::json!({
+            "dropboxAppKey": "dropbox-key",
+            "dropboxAppSecret": "dropbox-secret"
+        }))
+        .unwrap();
+        assert_eq!(dropbox.app_key.as_deref(), Some("dropbox-key"));
+        assert_eq!(dropbox.app_secret.as_deref(), Some("dropbox-secret"));
+
+        let onedrive: SyncCredentialsDto = serde_json::from_value(serde_json::json!({
+            "onedriveClientId": "onedrive-id"
+        }))
+        .unwrap();
+        assert_eq!(onedrive.client_id.as_deref(), Some("onedrive-id"));
     }
 
     #[test]

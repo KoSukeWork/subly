@@ -52,6 +52,14 @@
 			<key>CFBundleURLName</key>
 			<string>subly</string>
 		</dict>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq</string>
+			</array>
+			<key>CFBundleURLName</key>
+			<string>com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq</string>
+		</dict>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Subly uses the camera so you can take a photo for subscription logos.</string>

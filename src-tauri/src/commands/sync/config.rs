@@ -42,6 +42,17 @@ pub fn gdrive_oauth_client_id() -> &'static str {
     }
 }
 
+pub(super) fn gdrive_oauth_redirect_uri() -> &'static str {
+    #[cfg(target_os = "ios")]
+    {
+        "com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq:/oauthredirect"
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        OAUTH_REDIRECT_URI
+    }
+}
+
 fn parse_json_or_err<T: serde::de::DeserializeOwned>(key: &str, raw: &str) -> Result<T, crate::errors::AppError> {
     serde_json::from_str::<T>(raw).map_err(|e| {
         crate::errors::AppError::from(format!("invalid {} payload: {}", key, e))

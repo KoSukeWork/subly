@@ -180,9 +180,15 @@ async function runNotificationCheck() {
 function parseOAuthUrl(url: string): { code: string; provider: "gdrive" | "dropbox" | "onedrive" | undefined } | null {
   try {
     const parsed = new URL(url);
+    const isSublyCallback = parsed.protocol === "subly:" && parsed.host === "oauth" && parsed.pathname === "/callback";
+    const isGoogleIosCallback = parsed.protocol === "com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq:"
+      && !parsed.host && parsed.pathname === "/oauthredirect";
+    if (!isSublyCallback && !isGoogleIosCallback) return null;
+
     const code = parsed.searchParams.get("code");
     if (!code) return null;
     const state = parsed.searchParams.get("state");
+    if (isGoogleIosCallback && state !== "gdrive") return null;
     const provider = state === "gdrive" || state === "dropbox" || state === "onedrive" ? state : undefined;
     return { code, provider };
   } catch {
@@ -244,7 +250,6 @@ function cancelRestoreBackup() {
 
 async function handleOAuthUrls(urls: string[]) {
   for (const url of urls) {
-    if (!url.startsWith("subly://oauth/callback")) continue;
     const parsed = parseOAuthUrl(url);
     if (!parsed) continue;
     const ok = await finishOAuth(parsed.code, parsed.provider);

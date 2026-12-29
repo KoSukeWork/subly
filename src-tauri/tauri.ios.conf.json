@@ -1,3 +1,17 @@
 {
-  "identifier": "com.s00d.subly"
+  "identifier": "com.s00d.subly",
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": ["subly"],
+          "appLink": false
+        },
+        {
+          "scheme": ["com.googleusercontent.apps.237019351467-v1fu0a108r23g2kff6qllnl2p828d7hq"],
+          "appLink": false
+        }
+      ]
+    }
+  }
 }

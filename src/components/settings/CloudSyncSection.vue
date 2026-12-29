@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ProBadge from "@/components/pro/ProBadge.vue";
-import { ref, computed, onMounted, onBeforeUnmount, reactive, watch } from "vue";
+import { ref, computed, onBeforeUnmount, reactive, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useToast } from "@/composables/useToast";
 import {
@@ -60,16 +60,17 @@ const formValues = reactive<Record<string, Record<string, string>>>({});
 const fieldErrors = reactive<Record<string, string>>({});
 const isTestingWebdav = ref(false);
 
-onMounted(() => {
+watch(allProviders, (providers) => {
   const cfg = getSyncSettings();
-  allProviders.value.forEach((provider) => {
+  for (const provider of providers) {
+    if (formValues[provider.type]) continue;
     const values: Record<string, string> = {};
     (provider.fields ?? []).forEach((f) => {
       values[f.key] = (cfg as unknown as Record<string, string>)[f.key] ?? "";
     });
     formValues[provider.type] = values;
-  });
-});
+  }
+}, { immediate: true });
 
 const showRevisionConflict = ref(false);
 

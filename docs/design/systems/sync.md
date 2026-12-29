@@ -74,7 +74,7 @@ OAuth providers (GDrive, Dropbox, OneDrive): `enabled = true` only after `sync_o
 
 1. User taps **Connect** → `sync_enable_provider` returns `awaitingOAuth: true` + `authUrl` (does **not** set `enabled` yet).
 2. UI opens browser (`openUrl`) and shows `SyncOAuthModal`.
-3. Provider redirects to `subly://oauth/callback?code=…&state=gdrive|dropbox|onedrive`.
+3. The provider returns the code and provider state to the configured callback. Google Drive on iOS uses its Google client URL scheme and `/oauthredirect`. The other flows use `subly://oauth/callback`.
 4. `App.vue` → `finishOAuth` → `sync_oauth_finish` stores tokens, sets `enabled = true`.
 5. **Cancel** → `sync_disable_provider` clears pending state.
 

@@ -6,7 +6,7 @@ use super::{
     load_oauth_tokens, now_ts, save_oauth_tokens, token_key, OAuthTokens, SyncConfig, SyncProviderType,
     OAUTH_REDIRECT_URI,
 };
-use super::config::{dropbox_app_secret, gdrive_oauth_client_id};
+use super::config::{dropbox_app_secret, gdrive_oauth_client_id, gdrive_oauth_redirect_uri};
 use super::state::sync_runtime;
 
 fn enc_query(s: &str) -> String {
@@ -41,7 +41,7 @@ pub(crate) fn google_authorize_url() -> Result<String, crate::errors::AppError> 
     Ok(format!(
         "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state=gdrive&access_type=offline&prompt=consent&code_challenge={}&code_challenge_method=S256",
         enc_query(client_id),
-        enc_query(OAUTH_REDIRECT_URI),
+        enc_query(gdrive_oauth_redirect_uri()),
         enc_query(scope),
         enc_query(&challenge),
     ))
@@ -87,7 +87,7 @@ pub async fn exchange_oauth_code(
                     ("code", code.to_string()),
                     ("client_id", gdrive_oauth_client_id().to_string()),
                     ("code_verifier", verifier),
-                    ("redirect_uri", redirect_uri.to_string()),
+                    ("redirect_uri", gdrive_oauth_redirect_uri().to_string()),
                     ("grant_type", "authorization_code".to_string()),
                 ],
             )

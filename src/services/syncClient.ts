@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { reactive, shallowRef } from "vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { callCommand } from "@/services/commandClient";
 
@@ -106,8 +106,8 @@ export const oauthPending = reactive({
   provider: null as SyncProviderType | null,
 });
 
-let syncSettings: SyncSettings = { ...defaultSettings };
-let providersSchema: SyncProviderSchema[] = [];
+const syncSettings = shallowRef<SyncSettings>({ ...defaultSettings });
+const providersSchema = shallowRef<SyncProviderSchema[]>([]);
 
 function applyStatus(next: SyncStatus) {
   syncStatus.provider = next.provider;
@@ -150,8 +150,8 @@ async function refreshStatus() {
 export async function initSync(): Promise<void> {
   const schema = await callCommand<SyncUiSchemaResponse>("sync_get_ui_schema");
   applyStatus(schema.status);
-  syncSettings = { ...defaultSettings, ...schema.config };
-  providersSchema = schema.providers ?? [];
+  syncSettings.value = { ...defaultSettings, ...schema.config };
+  providersSchema.value = schema.providers ?? [];
 }
 
 /**
@@ -161,21 +161,21 @@ export async function initSync(): Promise<void> {
  */
 export async function refreshProvidersSchema(): Promise<SyncProviderSchema[]> {
   const schema = await callCommand<SyncUiSchemaResponse>("sync_get_ui_schema");
-  providersSchema = schema.providers ?? [];
-  return providersSchema;
+  providersSchema.value = schema.providers ?? [];
+  return providersSchema.value;
 }
 
 export function getProviders(): SyncProviderSchema[] {
-  return providersSchema;
+  return providersSchema.value;
 }
 
 export function getSyncSettings(): SyncSettings {
-  return { ...syncSettings };
+  return { ...syncSettings.value };
 }
 
 export async function saveProviderSettings(provider: SyncProviderType, credentials: Record<string, string>): Promise<void> {
   const settings = await callCommand<SyncSettings>("sync_save_settings", { provider, credentials });
-  syncSettings = { ...defaultSettings, ...settings };
+  syncSettings.value = { ...defaultSettings, ...settings };
   await refreshProvidersSchema();
 }
 
