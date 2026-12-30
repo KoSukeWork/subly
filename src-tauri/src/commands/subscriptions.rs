@@ -206,10 +206,10 @@ fn add_cycle_increment(
     date: NaiveDate,
     cycle: u64,
     frequency: u64,
-    direction: i64,
+    cycles: i64,
     anchor: NaiveDate,
 ) -> Option<NaiveDate> {
-    let intervals = i64::try_from(frequency.max(1)).ok()?.checked_mul(direction)?;
+    let intervals = i64::try_from(frequency.max(1)).ok()?.checked_mul(cycles)?;
     match cycle {
         1 => date.checked_add_signed(Duration::try_days(intervals)?),
         2 => date.checked_add_signed(Duration::try_weeks(intervals)?),
@@ -220,7 +220,6 @@ fn add_cycle_increment(
 }
 
 /// First cycle occurrence `>= on_or_after`, stepping from `date` by whole cycles.
-/// `None` for an unknown cycle or when the target is unreachable within the step cap.
 fn first_cycle_date_on_or_after(
     date: NaiveDate,
     cycle: u64,
@@ -231,18 +230,22 @@ fn first_cycle_date_on_or_after(
     if date >= on_or_after {
         return Some(date);
     }
-    if !(1..=4).contains(&cycle) {
-        return None;
+    let interval = i64::try_from(frequency.max(1)).ok()?;
+    let elapsed_days = (on_or_after - date).num_days();
+    let elapsed_months = i64::from(month_index(on_or_after) - month_index(date));
+    let cycles = match cycle {
+        1 => elapsed_days / interval,
+        2 => elapsed_days / interval.checked_mul(7)?,
+        3 => elapsed_months / interval,
+        4 => elapsed_months / interval.checked_mul(12)?,
+        _ => return None,
+    };
+    let candidate = add_cycle_increment(date, cycle, frequency, cycles, anchor)?;
+    if candidate < on_or_after {
+        add_cycle_increment(candidate, cycle, frequency, 1, anchor)
+    } else {
+        Some(candidate)
     }
-    let freq = frequency.max(1);
-    // ponytail: linear scan, ~11 years of daily cycles at most; fine for notification checks.
-    for k in 1..=4096_u64 {
-        let candidate = add_cycle_increment(date, cycle, freq.checked_mul(k)?, 1, anchor)?;
-        if candidate >= on_or_after {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 fn parse_subscription_date(raw: &str) -> Option<NaiveDate> {
@@ -979,10 +982,12 @@ fn record_payment_in_guard(
     let old_row = guard
         .table_get_by_id_typed::<SubscriptionDoc>(EntityTable::Subscriptions, sub_id)?
         .ok_or_else(|| "subscription not found".to_string())?;
-    let date = match date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-        Some(raw) => normalize_date_ymd(raw).map_err(|_| crate::errors::AppError::from("field_invalid_date:date"))?,
-        None => today.format("%Y-%m-%d").to_string(),
+    let payment_date = match date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        Some(raw) => parse_subscription_date(raw)
+            .ok_or_else(|| crate::errors::AppError::from("field_invalid_date:date"))?,
+        None => today,
     };
+    let date = payment_date.format("%Y-%m-%d").to_string();
     let amount = match amount.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         Some(raw) => crate::money::parse_money_str(raw)
             .ok()
@@ -990,17 +995,20 @@ fn record_payment_in_guard(
             .ok_or_else(|| crate::errors::AppError::from("field_invalid_number:amount"))?,
         None => old_row.price,
     };
-    let next = parse_subscription_date(&old_row.next_payment)
-        .and_then(|d| {
-            add_cycle_increment(
-                d,
-                u64::from(old_row.cycle),
-                u64::from(old_row.frequency),
-                1,
-                subscription_cycle_anchor(&old_row, d),
-            )
+    let invalid_next_payment = || crate::errors::AppError::from("field_invalid_date:nextPayment");
+    let stored = parse_subscription_date(&old_row.next_payment).ok_or_else(invalid_next_payment)?;
+    let cycle = u64::from(old_row.cycle);
+    let frequency = u64::from(old_row.frequency);
+    let anchor = subscription_cycle_anchor(&old_row, stored);
+    let next = if old_row.auto_renew && stored < payment_date {
+        // Settle the latest scheduled occurrence on or before the payment date.
+        payment_date.succ_opt().and_then(|following_day| {
+            first_cycle_date_on_or_after(stored, cycle, frequency, following_day, anchor)
         })
-        .ok_or_else(|| crate::errors::AppError::from("field_invalid_date:nextPayment"))?;
+    } else {
+        add_cycle_increment(stored, cycle, frequency, 1, anchor)
+    }
+    .ok_or_else(invalid_next_payment)?;
     let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let note = note.unwrap_or_default();
     let record = PaymentRecordDto {
@@ -1193,6 +1201,55 @@ mod tests {
         let (_dir, mut state) = persisted_state(doc);
         let updated = record_payment_in_guard(&mut state, "sub-test-1", None, None, None, ymd("2026-02-28")).unwrap();
         assert_eq!(updated.next_payment, "2026-03-30");
+    }
+
+    #[test]
+    fn recording_a_payment_advances_past_the_occurrence_it_settles() {
+        let today = ymd("2026-06-03");
+        for (auto_renew, date, expected_next) in [
+            (true, Some("2026-04-30"), "2026-05-30"),
+            (true, Some("2026-04-02"), "2026-04-30"),
+            (true, None, "2026-06-30"),
+            (true, Some("2026-02-21"), "2026-03-30"),
+            (false, Some("2026-04-30"), "2026-03-30"),
+        ] {
+            let mut doc = crate::test_support::doc_with_restart_sensitive_fields().unwrap();
+            let sub = &mut doc.subscriptions[0];
+            sub.start_date = "2026-01-30".into();
+            sub.next_payment = "2026-02-28".into();
+            sub.auto_renew = auto_renew;
+            let (_dir, mut state) = persisted_state(doc);
+            let updated = record_payment_in_guard(
+                &mut state,
+                "sub-test-1",
+                date.map(str::to_owned),
+                None,
+                None,
+                today,
+            )
+            .unwrap();
+            assert_eq!(updated.next_payment, expected_next, "auto_renew={auto_renew}, date={date:?}");
+            assert_eq!(updated.payment_history[0].date, date.unwrap_or("2026-06-03"));
+        }
+    }
+
+    #[test]
+    fn recording_a_payment_can_advance_a_long_stale_daily_schedule() {
+        let mut doc = crate::test_support::doc_with_restart_sensitive_fields().unwrap();
+        let sub = &mut doc.subscriptions[0];
+        sub.cycle = 1;
+        sub.next_payment = "2010-01-01".into();
+        let (_dir, mut state) = persisted_state(doc);
+        let updated = record_payment_in_guard(
+            &mut state,
+            "sub-test-1",
+            None,
+            None,
+            None,
+            ymd("2026-06-03"),
+        )
+        .unwrap();
+        assert_eq!(updated.next_payment, "2026-06-04");
     }
 
     #[test]

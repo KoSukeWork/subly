@@ -78,7 +78,7 @@ export async function insertPaymentRecord(subId: string, paymentRecord: import("
 }
 
 /**
- * One atomic backend step: payment record + linked expense + next payment advanced one cycle.
+ * Records the payment, advances past the settled cycle, and creates a linked expense.
  * Omitted `date` = today (local), `amount` = subscription price.
  */
 export async function recordSubscriptionPayment(
